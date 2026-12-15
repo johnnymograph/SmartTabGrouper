@@ -42,7 +42,7 @@
 
     .toolbar {
       display: grid;
-      grid-template-columns: repeat(4, 1fr);
+      grid-template-columns: repeat(3, 1fr);
       gap: 5px;
       margin-bottom: 10px;
     }
@@ -60,8 +60,26 @@
       transition: background 0.2s, color 0.2s;
     }
     .btn-icon:hover { background: #e2e8f0; color: #1e293b; }
+    button:disabled { opacity: 0.5; cursor: default; }
     .btn-danger { color: #dc2626; border-color: #fecaca; background: #fef2f2; }
     .btn-danger:hover { background: #fee2e2; }
+
+    [hidden] { display: none !important; }
+    .status { font-size: 11px; color: #475569; text-align: center; margin-bottom: 10px; }
+    .status:empty { display: none; }
+    .status.error { color: #dc2626; }
+
+    .duplicates {
+      background: #fef2f2;
+      border: 1px solid #fecaca;
+      border-radius: 8px;
+      padding: 8px 10px;
+      margin-bottom: 10px;
+      font-size: 11px;
+    }
+    .duplicates ul { margin: 6px 0 8px; padding-left: 16px; max-height: 110px; overflow-y: auto; }
+    .duplicates li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .duplicates-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
 
     .stats-bar {
       display: flex;
@@ -109,8 +127,8 @@
     .slider-container label { display: flex; justify-content: space-between; margin-bottom: 3px; font-weight: 500; color: #475569; }
     
     input[type="range"] { width: 100%; cursor: pointer; accent-color: #2563eb; }
-    input[type="text"] { width: 100%; padding: 6px; box-sizing: border-box; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 11px; outline: none; }
-    input[type="text"]:focus { border-color: #2563eb; }
+    textarea { display: block; resize: vertical; font-family: inherit; width: 100%; padding: 6px; box-sizing: border-box; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 11px; outline: none; }
+    textarea:focus { border-color: #2563eb; }
 
     .shortcut-box {
       display: flex;
@@ -160,13 +178,25 @@
 <body>
   <h2>Smart Tab Grouper ⚡</h2>
   
-  <button id="organizeBtn" class="btn-primary">Organize Tabs</button>
+  <button id="organizeBtn" data-action class="btn-primary">Organize Tabs</button>
 
   <div class="toolbar">
-    <button id="sortAlphabeticallyBtn" class="btn-icon" title="Sort groups A-Z">🔤 Sort</button>
-    <button id="collapseGroupsBtn" class="btn-icon" title="Minimize all groups">📁 Collapse</button>
-    <button id="dedupTabsBtn" class="btn-icon" title="Close duplicate tabs in current window">🧹 Dedup</button>
-    <button id="ungroupAllBtn" class="btn-icon btn-danger" title="Ungroup all tabs">🔓 Ungroup</button>
+    <button id="sortAlphabeticallyBtn" data-action class="btn-icon" title="Sort groups A-Z">🔤 Sort</button>
+    <button id="collapseGroupsBtn" data-action class="btn-icon" title="Minimize all groups">📁 Collapse</button>
+    <button id="dedupTabsBtn" data-action class="btn-icon" title="Close duplicate tabs in current window">🧹 Dedup</button>
+    <button id="ungroupAllBtn" data-action class="btn-icon btn-danger" title="Ungroup all tabs">🔓 Ungroup</button>
+    <button id="undoBtn" data-action class="btn-icon" title="Undo the last organize, sort or ungroup" disabled>↩️ Undo</button>
+  </div>
+
+  <div id="statusMessage" class="status" role="status"></div>
+
+  <div id="duplicatesPanel" class="duplicates" hidden>
+    <strong id="duplicatesTitle"></strong>
+    <ul id="duplicatesList"></ul>
+    <div class="duplicates-actions">
+      <button id="cancelDuplicatesBtn" class="btn-icon">Cancel</button>
+      <button id="confirmDuplicatesBtn" data-action class="btn-icon btn-danger">Close tabs</button>
+    </div>
   </div>
 
   <div class="stats-bar" id="statsBar">
@@ -187,9 +217,9 @@
       <div class="slider-container">
         <label for="thresholdRange">
           <span>Sensitivity:</span>
-          <span id="thresholdLabel" style="font-weight: 600; color: #2563eb;">Flexible</span>
+          <span id="thresholdLabel" style="font-weight: 600; color: #2563eb;">Balanced</span>
         </label>
-        <input type="range" id="thresholdRange" min="0.10" max="0.50" step="0.02" value="0.12">
+        <input type="range" id="thresholdRange" min="0.10" max="0.50" step="0.02" value="0.24">
       </div>
 
       <div class="slider-container">
@@ -201,8 +231,8 @@
       </div>
 
       <div class="input-container">
-        <label for="customGroupsInput" style="display:block; margin-bottom:3px; font-weight:500;">Forced groups (comma separated):</label>
-        <input type="text" id="customGroupsInput" placeholder="ai, minimalism, blender">
+        <label for="customGroupsInput" style="display:block; margin-bottom:3px; font-weight:500;">Forced groups:</label>
+        <textarea id="customGroupsInput" rows="3" placeholder="blender, minimalism&#10;AI: chatgpt, claude, gemini" title="Separate words with commas to get one group each. To put several words in one group, write Name: word, word on its own line."></textarea>
       </div>
 
       <div class="shortcut-box">
@@ -216,6 +246,6 @@
     💡 RAM usage: press <kbd>Shift</kbd> + <kbd>Esc</kbd>
   </div>
   
-  <script src="popup.js"></script>
+  <script type="module" src="popup.js"></script>
 </body>
 </html>

@@ -1,268 +1,236 @@
-import { extractSemanticTokens, extractPathTokens, calculateJaccard, generateConceptTitle, getRandomGroupColor } from './text-utils.js';
+import { describeTab, generateConceptTitle, matchesKeyword, normalizeText, parseCustomGroups } from './text-utils.js';
+import { clusterTabs } from './clustering.js';
 
-let previousState = null;
+const NO_GROUP = -1;
+const COLORS = ['blue', 'red', 'yellow', 'green', 'pink', 'purple', 'cyan', 'orange'];
+const undoKey = windowId => `undo-${windowId}`;
 
-export async function groupTabsSemantically(includeGrouped, similarityThreshold, minTabsRequired, customGroupsStr) {
-  const tabs = await chrome.tabs.query({ currentWindow: true });
-  previousState = tabs.map(t => ({ id: t.id, groupId: t.groupId }));
+// ---------- Deshacer ----------
 
-  let customKeywords = [];
-  if (customGroupsStr) {
-    customKeywords = customGroupsStr
-      .split(',')
-      .map(k => k.trim().toLowerCase())
-      .filter(k => k.length > 0);
-  }
-
-  let tabDataList = [];
-  let assignedTabIds = new Set();
-  let titleToClusterMap = {};
-
-  if (customKeywords.length > 0) {
-    customKeywords.forEach(keyword => {
-      let matchedTabs = [];
-      tabs.forEach(tab => {
-        if (tab.pinned) return;
-        if (!includeGrouped && tab.groupId !== -1) return;
-        if (assignedTabIds.has(tab.id)) return;
-
-        const title = (tab.title || "").toLowerCase();
-        const url = (tab.url || "").toLowerCase();
-
-        if (title.includes(keyword) || url.includes(keyword)) {
-          matchedTabs.push({
-            tabId: tab.id,
-            title: tab.title || "",
-            url: tab.url
-          });
-          assignedTabIds.add(tab.id);
-        }
-      });
-
-      if (matchedTabs.length >= minTabsRequired) {
-        const groupTitle = keyword.charAt(0).toUpperCase() + keyword.slice(1);
-        titleToClusterMap[groupTitle.toLowerCase()] = {
-          title: groupTitle,
-          tabs: matchedTabs
-        };
-      }
-    });
-  }
-
-  for (let tab of tabs) {
-    if (tab.pinned) continue;
-    if (!includeGrouped && tab.groupId !== -1) continue;
-    if (assignedTabIds.has(tab.id)) continue;
-    
-    if (!tab.url || 
-        tab.url.startsWith("chrome://") || 
-        tab.url.startsWith("brave://") || 
-        tab.url.startsWith("edge://") || 
-        tab.url.startsWith("chrome-extension://") ||
-        tab.url.startsWith("about:") ||
-        tab.url.startsWith("file://")) {
-      continue;
-    }
-
-    const titleTokens = extractSemanticTokens(tab.title || "");
-    const pathTokens = extractPathTokens(tab.url);
-    const combinedTokens = new Set([...titleTokens, ...pathTokens]);
-
-    tabDataList.push({
-      tabId: tab.id,
-      openerTabId: tab.openerTabId || null,
-      title: tab.title || "",
-      url: tab.url,
-      tokens: combinedTokens
-    });
-  }
-
-  if (tabDataList.length >= 2) {
-    let visited = new Set();
-    let semanticClusters = [];
-
-    for (let i = 0; i < tabDataList.length; i++) {
-      if (visited.has(i)) continue;
-
-      let cluster = [tabDataList[i]];
-      visited.add(i);
-
-      for (let j = i + 1; j < tabDataList.length; j++) {
-        if (visited.has(j)) continue;
-
-        let tabA = tabDataList[i];
-        let tabB = tabDataList[j];
-
-        let isDirectlyRelated = (tabA.openerTabId === tabB.tabId) || (tabB.openerTabId === tabA.tabId);
-        let similarity = calculateJaccard(tabA.tokens, tabB.tokens);
-
-        if (isDirectlyRelated || similarity >= similarityThreshold) {
-          cluster.push(tabB);
-          visited.add(j);
-        }
-      }
-
-      if (cluster.length >= minTabsRequired) {
-        semanticClusters.push(cluster);
-      }
-    }
-
-    for (let cluster of semanticClusters) {
-      const rawTitle = generateConceptTitle(cluster);
-      const normalizedKey = rawTitle.toLowerCase().trim();
-
-      if (!titleToClusterMap[normalizedKey]) {
-        titleToClusterMap[normalizedKey] = {
-          title: rawTitle,
-          tabs: []
-        };
-      }
-      titleToClusterMap[normalizedKey].tabs.push(...cluster);
-    }
-  }
-
-  let groupIndex = 0;
-  for (let key in titleToClusterMap) {
-    const groupData = titleToClusterMap[key];
-    const tabIds = [...new Set(groupData.tabs.map(t => t.tabId))];
-
-    if (tabIds.length < minTabsRequired) continue;
-
-    try {
-      const groupIds = await chrome.tabs.group({ tabIds });
-      await chrome.tabGroups.update(groupIds, {
-        title: groupData.title,
-        color: getRandomGroupColor(groupIndex++)
-      });
-    } catch (groupErr) {
-      console.error("Error al crear grupos de pestañas:", groupErr);
-    }
-  }
-}
-
-export async function sortGroupsAlphabetically() {
-  const tabs = await chrome.tabs.query({ currentWindow: true });
-  const pinnedTabs = tabs.filter(t => t.pinned);
-  const unpinnedTabs = tabs.filter(t => !t.pinned);
-
-  const groupIds = [...new Set(unpinnedTabs.map(t => t.groupId).filter(id => id !== -1))];
-  if (groupIds.length === 0) return;
-
-  const groupDetails = [];
-  for (const groupId of groupIds) {
-    try {
-      const group = await chrome.tabGroups.get(groupId);
-      groupDetails.push({
-        id: groupId,
-        title: group.title || "Sin título"
-      });
-    } catch (e) {}
-  }
-
-  groupDetails.sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'accent', numeric: true }));
-
-  const tabsByGroup = {};
-  unpinnedTabs.forEach(tab => {
-    if (tab.groupId !== -1) {
-      if (!tabsByGroup[tab.groupId]) tabsByGroup[tab.groupId] = [];
-      tabsByGroup[tab.groupId].push(tab.id);
+// Se guarda en storage.session porque el service worker puede apagarse en cualquier momento
+async function saveSnapshot(windowId) {
+  const tabs = await chrome.tabs.query({ windowId });
+  const groups = await chrome.tabGroups.query({ windowId });
+  await chrome.storage.session.set({
+    [undoKey(windowId)]: {
+      tabs: tabs.filter(tab => !tab.pinned).map(({ id, groupId }) => ({ id, groupId })),
+      groups: groups.map(({ id, title, color, collapsed }) => ({ id, title, color, collapsed }))
     }
   });
-
-  const ungroupedTabIds = unpinnedTabs.filter(tab => tab.groupId === -1).map(tab => tab.id);
-
-  let orderedUnpinnedIds = [];
-  for (const group of groupDetails) {
-    if (tabsByGroup[group.id]) {
-      orderedUnpinnedIds.push(...tabsByGroup[group.id]);
-    }
-  }
-  orderedUnpinnedIds.push(...ungroupedTabIds);
-
-  if (orderedUnpinnedIds.length > 0) {
-    try {
-      const targetIndex = pinnedTabs.length;
-      await chrome.tabs.move(orderedUnpinnedIds, { index: targetIndex });
-    } catch (e) {
-      console.error("Error al ordenar alfabéticamente las pestañas:", e);
-    }
-  }
 }
 
-// Colapsar (minimizar) todos los grupos de la ventana actual
-export async function collapseAllGroups() {
-  try {
-    const tabs = await chrome.tabs.query({ currentWindow: true });
-    const groupIds = [...new Set(tabs.map(t => t.groupId).filter(id => id !== -1))];
-    
-    for (const groupId of groupIds) {
-      await chrome.tabGroups.update(groupId, { collapsed: true });
-    }
-  } catch (e) {
-    console.error("Error al colapsar grupos:", e);
-  }
+export async function canUndo(windowId) {
+  const key = undoKey(windowId);
+  return Boolean((await chrome.storage.session.get(key))[key]);
 }
 
-export async function ungroupAllTabs() {
-  const currentTabs = await chrome.tabs.query({ currentWindow: true });
-  const tabIdsToUngroup = currentTabs
-    .filter(tab => tab.groupId !== -1)
+export async function undoLastChange(windowId) {
+  const key = undoKey(windowId);
+  const snapshot = (await chrome.storage.session.get(key))[key];
+  if (!snapshot) return { undone: false };
+
+  const current = new Map(
+    (await chrome.tabs.query({ windowId })).filter(tab => !tab.pinned).map(tab => [tab.id, tab])
+  );
+  // Las pestañas cerradas, fijadas o movidas a otra ventana desde entonces no se tocan
+  const saved = snapshot.tabs.filter(tab => current.has(tab.id));
+
+  const toUngroup = saved
+    .filter(tab => tab.groupId === NO_GROUP && current.get(tab.id).groupId !== NO_GROUP)
     .map(tab => tab.id);
+  if (toUngroup.length > 0) await chrome.tabs.ungroup(toUngroup);
 
-  if (tabIdsToUngroup.length > 0) {
-    try {
-      await chrome.tabs.ungroup(tabIdsToUngroup);
-    } catch (e) {
-      console.error("Error al desagrupar pestañas:", e);
+  // Bloques en el orden original: un grupo entero o una pestaña suelta
+  const blocks = [];
+  const blockByGroup = new Map();
+  for (const tab of saved) {
+    if (tab.groupId === NO_GROUP) {
+      blocks.push({ tabIds: [tab.id] });
+    } else if (blockByGroup.has(tab.groupId)) {
+      blockByGroup.get(tab.groupId).tabIds.push(tab.id);
+    } else {
+      const block = { groupId: tab.groupId, tabIds: [tab.id] };
+      blockByGroup.set(tab.groupId, block);
+      blocks.push(block);
     }
   }
-  previousState = null;
+
+  // Mover cada bloque al final, en orden, deja la ventana como estaba
+  for (const block of blocks) {
+    if (block.groupId === undefined) {
+      await chrome.tabs.move(block.tabIds, { index: -1 });
+      continue;
+    }
+    const exists = (await chrome.tabGroups.query({ windowId })).some(group => group.id === block.groupId);
+    const groupId = await chrome.tabs.group(
+      exists
+        ? { groupId: block.groupId, tabIds: block.tabIds }
+        : { tabIds: block.tabIds, createProperties: { windowId } }
+    );
+    await chrome.tabGroups.move(groupId, { index: -1 });
+    const original = snapshot.groups.find(group => group.id === block.groupId);
+    if (original) {
+      const { title, color, collapsed } = original;
+      await chrome.tabGroups.update(groupId, { title, color, collapsed });
+    }
+  }
+
+  await chrome.storage.session.remove(key);
+  return { undone: true };
 }
 
-function normalizeTabUrl(rawUrl) {
-  try {
-    const parsed = new URL(rawUrl);
-    if (!parsed.protocol.startsWith('http')) {
-      return null;
+// ---------- Agrupar ----------
+
+function isWebPage(tab) {
+  return /^https?:/.test(tab.url || '');
+}
+
+export async function groupTabsSemantically({ windowId, includeGrouped, threshold, minTabs, customGroups }) {
+  const tabs = (await chrome.tabs.query({ windowId })).filter(tab => !tab.pinned);
+  const existingGroups = await chrome.tabGroups.query({ windowId });
+  const candidates = tabs.filter(tab => includeGrouped || tab.groupId === NO_GROUP);
+
+  // Grupos existentes a los que se pueden añadir pestañas
+  const groupIdByTitle = new Map();
+  for (const group of existingGroups) {
+    const key = normalizeText(group.title);
+    if (key && !groupIdByTitle.has(key)) groupIdByTitle.set(key, group.id);
+  }
+
+  const plan = new Map(); // título normalizado -> { title, tabIds, groupId }
+  const assigned = new Set();
+
+  for (const { title, keywords } of parseCustomGroups(customGroups)) {
+    const matched = candidates.filter(
+      tab => !assigned.has(tab.id) && keywords.some(keyword => matchesKeyword(tab, keyword))
+    );
+    const key = normalizeText(title);
+    const groupId = groupIdByTitle.get(key);
+    // Si no llega al mínimo, sus pestañas siguen disponibles para el agrupamiento automático
+    if (matched.length === 0 || (matched.length < minTabs && groupId === undefined)) continue;
+    matched.forEach(tab => assigned.add(tab.id));
+    plan.set(key, { title, tabIds: matched.map(tab => tab.id), groupId });
+  }
+
+  const items = candidates.filter(tab => !assigned.has(tab.id) && isWebPage(tab)).map(describeTab);
+  if (!includeGrouped) {
+    // Los grupos actuales participan para recibir las pestañas parecidas
+    for (const tab of tabs) {
+      if (tab.groupId !== NO_GROUP && isWebPage(tab)) items.push({ ...describeTab(tab), groupId: tab.groupId });
     }
-    const cleanPath = parsed.pathname.length > 1
-      ? parsed.pathname.replace(/\/+$/, '')
-      : parsed.pathname;
-    return `${parsed.origin.toLowerCase()}${cleanPath}${parsed.search}`;
+  }
+
+  const additions = [];
+  const newClusters = [];
+  for (const cluster of clusterTabs(items, threshold)) {
+    const newItems = cluster.items.filter(item => item.groupId === undefined);
+    if (cluster.groupId !== undefined) {
+      if (newItems.length > 0) additions.push({ groupId: cluster.groupId, tabIds: newItems.map(item => item.tabId) });
+    } else if (newItems.length >= minTabs) {
+      newClusters.push(newItems);
+    }
+  }
+
+  // Los grupos grandes eligen nombre primero
+  newClusters.sort((a, b) => b.length - a.length);
+  const usedTitles = new Set(plan.keys());
+  for (const cluster of newClusters) {
+    const title = generateConceptTitle(cluster, usedTitles);
+    const key = normalizeText(title);
+    usedTitles.add(key);
+    plan.set(key, { title, tabIds: cluster.map(item => item.tabId), groupId: groupIdByTitle.get(key) });
+  }
+
+  if (plan.size === 0 && additions.length === 0) return { grouped: 0 };
+  await saveSnapshot(windowId);
+
+  let grouped = 0;
+  let failed = 0;
+  let colorIndex = existingGroups.length;
+  for (const { title, tabIds, groupId } of [...additions, ...plan.values()]) {
+    try {
+      // Un grupo desaparece si sus pestañas acaban de pasar a otro
+      const exists =
+        groupId !== undefined && (await chrome.tabGroups.query({ windowId })).some(group => group.id === groupId);
+      if (exists) {
+        await chrome.tabs.group({ groupId, tabIds });
+      } else {
+        const newId = await chrome.tabs.group({ tabIds, createProperties: { windowId } });
+        await chrome.tabGroups.update(newId, { title, color: COLORS[colorIndex++ % COLORS.length] });
+      }
+      grouped += tabIds.length;
+    } catch (e) {
+      // Por ejemplo, una pestaña cerrada mientras se agrupaba: los demás grupos continúan
+      failed++;
+      console.error('Error al crear grupo de pestañas:', e);
+    }
+  }
+  if (grouped === 0 && failed > 0) throw new Error('No se pudo agrupar ninguna pestaña');
+  return { grouped };
+}
+
+// ---------- Otras acciones ----------
+
+export async function sortGroupsAlphabetically(windowId) {
+  const groups = await chrome.tabGroups.query({ windowId });
+  if (groups.length === 0) return;
+  await saveSnapshot(windowId);
+
+  groups.sort((a, b) =>
+    (a.title || 'Sin título').localeCompare(b.title || 'Sin título', undefined, { sensitivity: 'accent', numeric: true }));
+  for (const group of groups) await chrome.tabGroups.move(group.id, { index: -1 });
+
+  // Las pestañas sueltas quedan después de los grupos
+  const ungrouped = (await chrome.tabs.query({ windowId }))
+    .filter(tab => !tab.pinned && tab.groupId === NO_GROUP)
+    .map(tab => tab.id);
+  if (ungrouped.length > 0) await chrome.tabs.move(ungrouped, { index: -1 });
+}
+
+export async function collapseAllGroups(windowId) {
+  for (const group of await chrome.tabGroups.query({ windowId })) {
+    await chrome.tabGroups.update(group.id, { collapsed: true });
+  }
+}
+
+export async function ungroupAllTabs(windowId) {
+  const tabIds = (await chrome.tabs.query({ windowId }))
+    .filter(tab => tab.groupId !== NO_GROUP)
+    .map(tab => tab.id);
+  if (tabIds.length === 0) return;
+  await saveSnapshot(windowId);
+  await chrome.tabs.ungroup(tabIds);
+}
+
+// Conserva el "#...": en muchas aplicaciones web identifica páginas distintas
+function duplicateKey(rawUrl) {
+  try {
+    const url = new URL(rawUrl);
+    if (!url.protocol.startsWith('http')) return null;
+    return `${url.origin}${url.pathname.replace(/\/+$/, '')}${url.search}${url.hash}`;
   } catch (e) {
     return null;
   }
 }
 
-export async function closeDuplicateTabs() {
-  try {
-    const tabs = await chrome.tabs.query({ currentWindow: true });
-    const seenUrls = new Set();
-    const duplicateTabIds = [];
-
-    // Prioriza conservar pestañas activas o fijadas (pinned)
-    const prioritizedTabs = [...tabs].sort((a, b) => {
-      if (a.active !== b.active) return a.active ? -1 : 1;
-      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-      return a.index - b.index;
-    });
-
-    for (const tab of prioritizedTabs) {
-      if (!tab.id || !tab.url) continue;
-      const key = normalizeTabUrl(tab.url);
-      if (!key) continue;
-
-      if (seenUrls.has(key)) {
-        duplicateTabIds.push(tab.id);
-      } else {
-        seenUrls.add(key);
-      }
-    }
-
-    if (duplicateTabIds.length > 0) {
-      await chrome.tabs.remove(duplicateTabIds);
-    }
-  } catch (e) {
-    console.error("Error al cerrar pestañas duplicadas:", e);
+// Solo las busca: se cierran cuando el usuario lo confirma
+export async function findDuplicateTabs(windowId) {
+  const tabs = await chrome.tabs.query({ windowId });
+  const isProtected = tab => tab.pinned || tab.active;
+  const seen = new Set();
+  const duplicates = [];
+  for (const tab of [...tabs].sort((a, b) => isProtected(b) - isProtected(a) || a.index - b.index)) {
+    const key = duplicateKey(tab.url);
+    if (!key) continue;
+    if (seen.has(key) && !isProtected(tab)) duplicates.push({ id: tab.id, title: tab.title || tab.url, url: tab.url });
+    seen.add(key);
   }
+  return duplicates;
+}
+
+export async function closeDuplicateTabs(windowId, confirmedIds) {
+  // Se vuelve a comprobar: alguna pestaña pudo cambiar desde que se mostró la lista
+  const tabIds = (await findDuplicateTabs(windowId)).map(tab => tab.id).filter(id => confirmedIds.includes(id));
+  if (tabIds.length > 0) await chrome.tabs.remove(tabIds);
+  return { closed: tabIds.length };
 }

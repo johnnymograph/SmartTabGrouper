@@ -1,124 +1,152 @@
-const thresholdRange = document.getElementById('thresholdRange');
-const thresholdLabel = document.getElementById('thresholdLabel');
-const minTabsRange = document.getElementById('minTabsRange');
-const minTabsVal = document.getElementById('minTabsVal');
-const customGroupsInput = document.getElementById('customGroupsInput');
-const shortcutDisplay = document.getElementById('shortcutDisplay');
+import { DEFAULT_THRESHOLD, DEFAULT_MIN_TABS } from './settings.js';
 
-const totalTabsCount = document.getElementById('totalTabsCount');
-const ungroupedTabsCount = document.getElementById('ungroupedTabsCount');
-const groupsCount = document.getElementById('groupsCount');
+const $ = id => document.getElementById(id);
+const thresholdRange = $('thresholdRange');
+const minTabsRange = $('minTabsRange');
+const customGroupsInput = $('customGroupsInput');
+const actionButtons = [...document.querySelectorAll('[data-action]')];
 
-async function updateWindowStats() {
+const windowId = (await chrome.windows.getCurrent()).id;
+let pendingDuplicates = [];
+
+function showStatus(text, isError = false) {
+  $('statusMessage').textContent = text;
+  $('statusMessage').classList.toggle('error', isError);
+}
+
+async function send(action, data = {}) {
+  const response = await chrome.runtime.sendMessage({ action, windowId, ...data });
+  if (!response?.ok) throw new Error(response?.error || 'No response');
+  return response.result;
+}
+
+async function refresh() {
+  const tabs = await chrome.tabs.query({ windowId });
+  $('totalTabsCount').textContent = tabs.length;
+  $('ungroupedTabsCount').textContent = tabs.filter(tab => tab.groupId === -1).length;
+  $('groupsCount').textContent = new Set(tabs.map(tab => tab.groupId).filter(id => id !== -1)).size;
+  $('undoBtn').disabled = !(await send('canUndo'));
+}
+
+// Ejecuta una acción con los botones bloqueados y actualiza los contadores al terminar
+async function run(task) {
+  actionButtons.forEach(button => { button.disabled = true; });
+  hideDuplicates();
+  showStatus('');
   try {
-    const tabs = await chrome.tabs.query({ currentWindow: true });
-    const ungrouped = tabs.filter(t => t.groupId === -1).length;
-    const uniqueGroups = new Set(tabs.map(t => t.groupId).filter(id => id !== -1)).size;
-
-    totalTabsCount.textContent = tabs.length;
-    ungroupedTabsCount.textContent = ungrouped;
-    groupsCount.textContent = uniqueGroups;
+    showStatus((await task()) || '');
   } catch (e) {
-    console.error("Error updating tab stats:", e);
+    console.error(e);
+    showStatus('Something went wrong. Please try again.', true);
   }
+  actionButtons.forEach(button => { button.disabled = false; });
+  await refresh().catch(console.error);
 }
 
-updateWindowStats();
+// ---------- Ajustes ----------
 
-function updateSensitivityLabel(val) {
-  if (val <= 0.20) {
-    thresholdLabel.textContent = "Flexible";
-  } else if (val <= 0.36) {
-    thresholdLabel.textContent = "Balanced";
-  } else {
-    thresholdLabel.textContent = "Strict";
-  }
+function updateLabels() {
+  const value = parseFloat(thresholdRange.value);
+  $('thresholdLabel').textContent = value < 0.2 ? 'Flexible' : value <= 0.3 ? 'Balanced' : 'Strict';
+  $('minTabsVal').textContent = minTabsRange.value;
 }
 
-chrome.storage.sync.get(['savedThreshold', 'savedMinTabs', 'savedCustomGroups'], (result) => {
-  if (result.savedThreshold !== undefined) {
-    thresholdRange.value = result.savedThreshold;
-    updateSensitivityLabel(parseFloat(result.savedThreshold));
-  } else {
-    thresholdRange.value = 0.12;
-    updateSensitivityLabel(0.12);
-  }
-  if (result.savedMinTabs !== undefined) {
-    minTabsRange.value = result.savedMinTabs;
-    minTabsVal.textContent = result.savedMinTabs;
-  }
-  if (result.savedCustomGroups !== undefined) {
-    customGroupsInput.value = result.savedCustomGroups;
-  }
+const readSettings = () => ({
+  savedThreshold: parseFloat(thresholdRange.value),
+  savedMinTabs: parseInt(minTabsRange.value, 10),
+  savedCustomGroups: customGroupsInput.value.trim()
 });
 
-// Guardar automáticamente las palabras de Forced groups al escribir
-function saveCustomGroups() {
-  chrome.storage.sync.set({ savedCustomGroups: customGroupsInput.value });
+// Agrupa los cambios seguidos: storage.sync limita las escrituras por minuto
+let saveTimer = null;
+function saveSettings() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  return chrome.storage.sync.set(readSettings()).catch(e => {
+    console.error(e);
+    showStatus('Settings could not be saved.', true);
+  });
 }
-
-customGroupsInput.addEventListener('input', saveCustomGroups);
-customGroupsInput.addEventListener('change', saveCustomGroups);
-
-chrome.commands.getAll((commands) => {
-  const command = commands.find(c => c.name === "organize-tabs-shortcut");
-  if (command && command.shortcut) {
-    shortcutDisplay.textContent = command.shortcut;
-  } else {
-    shortcutDisplay.textContent = "Unassigned";
-  }
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveSettings, 400);
+}
+// Si el popup se cierra antes, guarda lo pendiente
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && saveTimer !== null) saveSettings();
 });
 
-document.getElementById('configureShortcutBtn').addEventListener('click', () => {
+const saved = await chrome.storage.sync.get(['savedThreshold', 'savedMinTabs', 'savedCustomGroups']);
+thresholdRange.value = saved.savedThreshold ?? DEFAULT_THRESHOLD;
+minTabsRange.value = saved.savedMinTabs ?? DEFAULT_MIN_TABS;
+customGroupsInput.value = saved.savedCustomGroups ?? '';
+updateLabels();
+
+for (const input of [thresholdRange, minTabsRange, customGroupsInput]) {
+  input.addEventListener('input', () => {
+    updateLabels();
+    scheduleSave();
+  });
+}
+
+// ---------- Duplicados ----------
+
+function hideDuplicates() {
+  $('duplicatesPanel').hidden = true;
+}
+
+function showDuplicates(duplicates) {
+  pendingDuplicates = duplicates;
+  $('duplicatesTitle').textContent =
+    `Close ${duplicates.length} duplicate ${duplicates.length === 1 ? 'tab' : 'tabs'}?`;
+  $('duplicatesList').replaceChildren(...duplicates.map(tab => {
+    const item = document.createElement('li');
+    item.textContent = tab.title;
+    item.title = tab.url;
+    return item;
+  }));
+  $('duplicatesPanel').hidden = false;
+}
+
+// ---------- Botones ----------
+
+$('organizeBtn').addEventListener('click', () => run(async () => {
+  await saveSettings();
+  const settings = readSettings();
+  const { grouped } = await send('organizeTabs', {
+    includeGrouped: $('includeGrouped').checked,
+    threshold: settings.savedThreshold,
+    minTabs: settings.savedMinTabs,
+    customGroups: settings.savedCustomGroups
+  });
+  return grouped === 0 ? 'No similar tabs to group.' : `${grouped} ${grouped === 1 ? 'tab' : 'tabs'} grouped.`;
+}));
+
+$('sortAlphabeticallyBtn').addEventListener('click', () => run(() => send('sortAlphabetically')));
+$('collapseGroupsBtn').addEventListener('click', () => run(() => send('collapseGroups')));
+$('ungroupAllBtn').addEventListener('click', () => run(() => send('ungroupAll')));
+$('undoBtn').addEventListener('click', () => run(async () => {
+  const { undone } = await send('undo');
+  return undone ? 'Last change undone.' : 'Nothing to undo.';
+}));
+
+$('dedupTabsBtn').addEventListener('click', () => run(async () => {
+  const duplicates = await send('findDuplicates');
+  if (duplicates.length === 0) return 'No duplicate tabs.';
+  showDuplicates(duplicates);
+}));
+$('confirmDuplicatesBtn').addEventListener('click', () => run(async () => {
+  const { closed } = await send('closeDuplicates', { tabIds: pendingDuplicates.map(tab => tab.id) });
+  return `${closed} duplicate ${closed === 1 ? 'tab' : 'tabs'} closed.`;
+}));
+$('cancelDuplicatesBtn').addEventListener('click', hideDuplicates);
+
+$('configureShortcutBtn').addEventListener('click', () => {
   chrome.tabs.create({ url: 'chrome://extensions/shortcuts' });
 });
 
-thresholdRange.addEventListener('input', (e) => {
-  updateSensitivityLabel(parseFloat(e.target.value));
-});
+const commands = await chrome.commands.getAll();
+$('shortcutDisplay').textContent =
+  commands.find(command => command.name === 'organize-tabs-shortcut')?.shortcut || 'Unassigned';
 
-minTabsRange.addEventListener('input', (e) => {
-  minTabsVal.textContent = e.target.value;
-});
-
-document.getElementById('organizeBtn').addEventListener('click', async () => {
-  const includeGrouped = document.getElementById('includeGrouped').checked;
-  const threshold = parseFloat(thresholdRange.value);
-  const minTabs = parseInt(minTabsRange.value, 10);
-  const customGroups = customGroupsInput.value.trim();
-
-  chrome.storage.sync.set({ 
-    savedThreshold: threshold,
-    savedMinTabs: minTabs,
-    savedCustomGroups: customGroups
-  });
-
-  chrome.runtime.sendMessage({ 
-    action: "organizeTabs", 
-    includeGrouped, 
-    threshold,
-    minTabs,
-    customGroups 
-  });
-
-  setTimeout(updateWindowStats, 250);
-});
-
-document.getElementById('sortAlphabeticallyBtn').addEventListener('click', async () => {
-  chrome.runtime.sendMessage({ action: "sortAlphabetically" });
-  setTimeout(updateWindowStats, 200);
-});
-
-document.getElementById('collapseGroupsBtn').addEventListener('click', async () => {
-  chrome.runtime.sendMessage({ action: "collapseGroups" });
-});
-
-document.getElementById('dedupTabsBtn').addEventListener('click', async () => {
-  chrome.runtime.sendMessage({ action: "closeDuplicates" });
-  setTimeout(updateWindowStats, 250);
-});
-
-document.getElementById('ungroupAllBtn').addEventListener('click', async () => {
-  chrome.runtime.sendMessage({ action: "ungroupAll" });
-  setTimeout(updateWindowStats, 250);
-});
+await refresh();
