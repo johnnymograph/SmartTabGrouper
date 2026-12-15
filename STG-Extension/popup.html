@@ -40,6 +40,22 @@
     .btn-primary:hover { background: #1d4ed8; }
     .btn-primary:active { transform: scale(0.98); }
 
+    .btn-primary.working::before {
+      content: "";
+      display: inline-block;
+      width: 11px;
+      height: 11px;
+      margin-right: 8px;
+      vertical-align: -1px;
+      border: 2px solid rgba(255, 255, 255, 0.4);
+      border-top-color: white;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+    .btn-primary.working:disabled { opacity: 0.85; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .btn-primary.working::before { animation-duration: 3s; } }
+
     .toolbar {
       display: grid;
       grid-template-columns: repeat(3, 1fr);
@@ -261,6 +277,11 @@
       <div class="input-container">
         <label for="customGroupsInput" style="display:block; margin-bottom:3px; font-weight:500;">Forced groups:</label>
         <textarea id="customGroupsInput" rows="3" placeholder="blender, minimalism&#10;AI: chatgpt, claude, gemini" title="Separate words with commas to get one group each. To put several words in one group, write Name: word, word on its own line."></textarea>
+      </div>
+
+      <div class="input-container">
+        <label for="ignoredWordsInput" style="display:block; margin-bottom:3px; font-weight:500;">Never group by:</label>
+        <textarea id="ignoredWordsInput" rows="2" placeholder="youtube, google" title="Sites or words that are too generic. Their tabs can still be grouped by topic."></textarea>
       </div>
 
       <div class="shortcut-box">

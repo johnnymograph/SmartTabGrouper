@@ -53,7 +53,9 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
   if (command !== 'organize-tabs-shortcut') return;
   try {
     const windowId = tab?.windowId ?? (await chrome.windows.getLastFocused()).id;
-    const saved = await chrome.storage.sync.get(['savedThreshold', 'savedMinTabs', 'savedCustomGroups']);
+    const saved = await chrome.storage.sync.get([
+      'savedThreshold', 'savedMinTabs', 'savedCustomGroups', 'savedIgnoredWords'
+    ]);
     const { useModel = false } = await chrome.storage.local.get('useModel');
     await enqueue(() => groupTabsSemantically({
       windowId,
@@ -61,6 +63,7 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
       threshold: saved.savedThreshold ?? DEFAULT_THRESHOLD,
       minTabs: saved.savedMinTabs ?? DEFAULT_MIN_TABS,
       customGroups: saved.savedCustomGroups ?? '',
+      ignoredWords: saved.savedIgnoredWords ?? '',
       useModel
     }));
   } catch (e) {

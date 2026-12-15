@@ -80,10 +80,45 @@ export function parseSite(urlString) {
   }
 }
 
+const compact = text => normalizeText(text).replace(/[^\p{L}\p{N}]/gu, '');
+const TITLE_SEPARATOR = /\s+[-–—·•:]\s+|\s*\|\s*/;
+
+// Palabras que no deben formar ni nombrar grupos, separadas por comas o saltos de línea
+export function parseIgnoredWords(text) {
+  return String(text || '').split(/[,;\n]+/).map(word => word.trim()).filter(word => compact(word)).map(word => {
+    // Reconoce la palabra con o sin tildes, y su plural sencillo
+    const letters = [...word.normalize('NFD').replace(/\p{M}/gu, '')]
+      .map(char => `${char.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}\\p{M}*`)
+      .join('');
+    return {
+      key: compact(word),
+      pattern: new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${letters}(?:e?s)?(?![\\p{L}\\p{M}\\p{N}])`, 'giu')
+    };
+  });
+}
+
+export function isIgnoredTitle(title, ignoredWords) {
+  return ignoredWords.some(({ key }) => key === compact(title));
+}
+
+function removeIgnored(text, ignoredWords) {
+  const decomposed = String(text || '').normalize('NFD');
+  return ignoredWords.reduce((result, { pattern }) => result.replace(pattern, ' '), decomposed)
+    .normalize('NFC').replace(/\s+/g, ' ').trim();
+}
+
+// "youtube" ignora youtube.com; "gmail" ignora mail.google.com por el final de su título
+function isIgnoredSite(tab, site, ignoredWords) {
+  const names = [site.name, site.domain, site.host, site.name + site.subdomain];
+  names.push(String(tab.title || '').split(TITLE_SEPARATOR).pop());
+  return names.some(name => isIgnoredTitle(name, ignoredWords));
+}
+
 // Convierte una pestaña en los datos que usa el agrupamiento
-export function describeTab(tab) {
+export function describeTab(tab, ignoredWords = []) {
   const site = parseSite(tab.url);
-  const compact = text => normalizeText(text).replace(/[^\p{L}\p{N}]/gu, '');
+  const ignoredSite = isIgnoredSite(tab, site, ignoredWords);
+  const title = removeIgnored(tab.title, ignoredWords);
   const siteName = compact(site.name);
   const tokens = new Map(); // token -> { weight, word, isSite }
   const add = (words, weight, isSite) => {
@@ -96,7 +131,7 @@ export function describeTab(tab) {
   // del mismo dominio no aporta información sobre el tema
   let siteLabel = '';
   const siteSegments = [];
-  for (const segment of String(tab.title || '').split(/\s+[-–—·•:]\s+|\s*\|\s*/)) {
+  for (const segment of title.split(TITLE_SEPARATOR)) {
     if (siteName && compact(segment) === siteName) {
       siteLabel = segment.trim();
       siteSegments.push(segment);
@@ -104,19 +139,23 @@ export function describeTab(tab) {
       add(tokenize(segment), 1, false);
     }
   }
-  siteSegments.forEach(segment => add(tokenize(segment), 1, true));
-  add(tokenize(site.name), 0.5, true);
+  if (!ignoredSite) {
+    siteSegments.forEach(segment => add(tokenize(segment), 1, true));
+    add(tokenize(site.name), 0.5, true);
+  }
 
   try {
-    add(tokenize(safeDecode(new URL(tab.url).pathname).replace(/[-_/+.]/g, ' ')), 0.5, false);
+    const path = safeDecode(new URL(tab.url).pathname).replace(/[-_/+.]/g, ' ');
+    add(tokenize(removeIgnored(path, ignoredWords)), 0.5, false);
   } catch (e) {}
 
   return {
     tabId: tab.id,
     openerTabId: tab.openerTabId,
-    title: tab.title || '',
+    title: title.replace(/^[\s\-–—·•:|]+|[\s\-–—·•:|]+$/g, ''),
     url: tab.url || '',
     site,
+    ignoredSite,
     siteLabel,
     tokens
   };
@@ -175,7 +214,8 @@ function siteTitle(tabs) {
   return sameHost && /^[a-z]{4,}$/.test(site.subdomain) ? `${label} ${capitalize(site.subdomain)}` : label;
 }
 
-const isSameDomain = tabs => tabs.every(tab => tab.site.domain === tabs[0].site.domain);
+const isSameDomain = tabs =>
+  tabs.every(tab => tab.site.domain === tabs[0].site.domain && !tab.ignoredSite);
 
 // Palabras que comparte al menos la mitad del grupo, de más a menos representativa
 function findSharedWords(tabs) {
@@ -214,20 +254,21 @@ export function getTitleOptions(tabs) {
 }
 
 // Nombre del grupo: la palabra que más pestañas comparten, el sitio o la sugerencia del modelo
-export function generateConceptTitle(tabs, usedTitles = new Set(), suggestions = []) {
+export function generateConceptTitle(tabs, usedTitles = new Set(), suggestions = [], ignoredWords = []) {
   const sameDomain = isSameDomain(tabs);
   const shared = findSharedWords(tabs);
   const words = shared.map(entry => capitalize(entry.word));
 
   // En un mismo sitio, la palabra solo describe el grupo si la tienen todas las pestañas
   const siteFirst = sameDomain && shared[0]?.count !== tabs.length;
-  const candidates = siteFirst ? [siteTitle(tabs), ...words] : [...words];
+  let candidates = siteFirst ? [siteTitle(tabs), ...words] : [...words];
   if (sameDomain && !siteFirst) candidates.push(siteTitle(tabs));
   candidates.push(...suggestions);
 
   const firstTitle = tabs[0].title.split(/\s+[-|–—:]\s+/)[0].trim();
   if (firstTitle) candidates.push(firstTitle.length > 18 ? firstTitle.slice(0, 16) + '...' : firstTitle);
-  if (candidates.length === 0) candidates.push(siteTitle(tabs));
+  candidates = candidates.filter(title => !isIgnoredTitle(title, ignoredWords));
+  if (candidates.length === 0) candidates.push('Misc');
 
   const free = candidates.find(title => !usedTitles.has(normalizeText(title)));
   if (free) return free;

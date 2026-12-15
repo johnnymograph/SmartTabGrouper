@@ -1,4 +1,13 @@
-import { describeTab, generateConceptTitle, getTitleOptions, matchesKeyword, normalizeText, parseCustomGroups } from './text-utils.js';
+import {
+  describeTab,
+  generateConceptTitle,
+  getTitleOptions,
+  isIgnoredTitle,
+  matchesKeyword,
+  normalizeText,
+  parseCustomGroups,
+  parseIgnoredWords
+} from './text-utils.js';
 import { clusterTabs } from './clustering.js';
 import { embedTexts } from './semantic.js';
 
@@ -110,7 +119,10 @@ function isWebPage(tab) {
   return /^https?:/.test(tab.url || '');
 }
 
-export async function groupTabsSemantically({ windowId, includeGrouped, threshold, minTabs, customGroups, useModel }) {
+export async function groupTabsSemantically({
+  windowId, includeGrouped, threshold, minTabs, customGroups, ignoredWords, useModel
+}) {
+  const ignored = parseIgnoredWords(ignoredWords);
   const tabs = (await chrome.tabs.query({ windowId })).filter(tab => !tab.pinned);
   const existingGroups = await chrome.tabGroups.query({ windowId });
   const candidates = tabs.filter(tab => includeGrouped || tab.groupId === NO_GROUP);
@@ -137,19 +149,29 @@ export async function groupTabsSemantically({ windowId, includeGrouped, threshol
     plan.set(key, { title, tabIds: matched.map(tab => tab.id), groupId });
   }
 
-  const items = candidates.filter(tab => !assigned.has(tab.id) && isWebPage(tab)).map(describeTab);
+  const items = candidates.filter(tab => !assigned.has(tab.id) && isWebPage(tab))
+    .map(tab => describeTab(tab, ignored));
   if (!includeGrouped) {
-    // Los grupos actuales participan para recibir las pestañas parecidas
+    // Los grupos actuales participan para recibir las pestañas parecidas, salvo los de nombre ignorado
+    const closedGroups = new Set(
+      existingGroups.filter(group => isIgnoredTitle(group.title, ignored)).map(group => group.id)
+    );
     for (const tab of tabs) {
-      if (tab.groupId !== NO_GROUP && isWebPage(tab)) items.push({ ...describeTab(tab), groupId: tab.groupId });
+      if (tab.groupId === NO_GROUP || closedGroups.has(tab.groupId) || !isWebPage(tab)) continue;
+      items.push({ ...describeTab(tab, ignored), groupId: tab.groupId });
     }
   }
 
   // Si el modelo falla, se agrupa solo por palabras y se avisa
   let modelFailed = false;
-  if (useModel && items.length > 1) {
-    const vectors = await embedTexts(items.map(item => `${item.title.slice(0, 200)} (${item.site.host})`));
-    if (vectors) items.forEach((item, index) => { item.vector = vectors[index]; });
+  // Sin texto propio ("YouTube" con esa palabra ignorada) no hay nada que comparar
+  const comparable = items.filter(item => !item.ignoredSite || /\p{L}/u.test(item.title));
+  if (useModel && comparable.length > 1) {
+    const vectors = await embedTexts(comparable.map(item => {
+      const title = item.title.slice(0, 200);
+      return item.ignoredSite ? title : `${title} (${item.site.host})`;
+    }));
+    if (vectors) comparable.forEach((item, index) => { item.vector = vectors[index]; });
     else modelFailed = true;
   }
 
@@ -169,7 +191,7 @@ export async function groupTabsSemantically({ windowId, includeGrouped, threshol
   const suggestions = await suggestTitles(newClusters);
   const usedTitles = new Set(plan.keys());
   for (const cluster of newClusters) {
-    const title = generateConceptTitle(cluster, usedTitles, suggestions.get(cluster));
+    const title = generateConceptTitle(cluster, usedTitles, suggestions.get(cluster), ignored);
     const key = normalizeText(title);
     usedTitles.add(key);
     plan.set(key, { title, tabIds: cluster.map(item => item.tabId), groupId: groupIdByTitle.get(key) });

@@ -5,6 +5,7 @@ const $ = id => document.getElementById(id);
 const thresholdRange = $('thresholdRange');
 const minTabsRange = $('minTabsRange');
 const customGroupsInput = $('customGroupsInput');
+const ignoredWordsInput = $('ignoredWordsInput');
 const actionButtons = [...document.querySelectorAll('[data-action]')];
 
 const windowId = (await chrome.windows.getCurrent()).id;
@@ -30,10 +31,10 @@ async function refresh() {
 }
 
 // Ejecuta una acción con los botones bloqueados y actualiza los contadores al terminar
-async function run(task) {
+async function run(task, workingText = '') {
   actionButtons.forEach(button => { button.disabled = true; });
   hideDuplicates();
-  showStatus('');
+  showStatus(workingText);
   try {
     showStatus((await task()) || '');
   } catch (e) {
@@ -55,7 +56,8 @@ function updateLabels() {
 const readSettings = () => ({
   savedThreshold: parseFloat(thresholdRange.value),
   savedMinTabs: parseInt(minTabsRange.value, 10),
-  savedCustomGroups: customGroupsInput.value.trim()
+  savedCustomGroups: customGroupsInput.value.trim(),
+  savedIgnoredWords: ignoredWordsInput.value.trim()
 });
 
 // Agrupa los cambios seguidos: storage.sync limita las escrituras por minuto
@@ -77,13 +79,16 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden' && saveTimer !== null) saveSettings();
 });
 
-const saved = await chrome.storage.sync.get(['savedThreshold', 'savedMinTabs', 'savedCustomGroups']);
+const saved = await chrome.storage.sync.get([
+  'savedThreshold', 'savedMinTabs', 'savedCustomGroups', 'savedIgnoredWords'
+]);
 thresholdRange.value = saved.savedThreshold ?? DEFAULT_THRESHOLD;
 minTabsRange.value = saved.savedMinTabs ?? DEFAULT_MIN_TABS;
 customGroupsInput.value = saved.savedCustomGroups ?? '';
+ignoredWordsInput.value = saved.savedIgnoredWords ?? '';
 updateLabels();
 
-for (const input of [thresholdRange, minTabsRange, customGroupsInput]) {
+for (const input of [thresholdRange, minTabsRange, customGroupsInput, ignoredWordsInput]) {
   input.addEventListener('input', () => {
     updateLabels();
     scheduleSave();
@@ -155,7 +160,17 @@ function showDuplicates(duplicates) {
 
 // ---------- Botones ----------
 
+function setOrganizing(active) {
+  $('organizeBtn').classList.toggle('working', active);
+  $('organizeBtn').textContent = active ? 'Organizing…' : 'Organize Tabs';
+}
+
+const organizingText = () => $('useModel').checked
+  ? 'Comparing your tabs with AI. This can take a few seconds.'
+  : 'Comparing your tabs.';
+
 $('organizeBtn').addEventListener('click', () => run(async () => {
+  setOrganizing(true);
   await saveSettings();
   const settings = readSettings();
   const { grouped, modelFailed } = await send('organizeTabs', {
@@ -163,20 +178,21 @@ $('organizeBtn').addEventListener('click', () => run(async () => {
     threshold: settings.savedThreshold,
     minTabs: settings.savedMinTabs,
     customGroups: settings.savedCustomGroups,
+    ignoredWords: settings.savedIgnoredWords,
     useModel: $('useModel').checked
   });
   await refreshModel();
   if (modelFailed) return `AI model unavailable: grouped ${grouped} by words only.`;
   return grouped === 0 ? 'No similar tabs to group.' : `${grouped} ${grouped === 1 ? 'tab' : 'tabs'} grouped.`;
-}));
+}, organizingText()).finally(() => setOrganizing(false)));
 
-$('sortAlphabeticallyBtn').addEventListener('click', () => run(() => send('sortAlphabetically')));
-$('collapseGroupsBtn').addEventListener('click', () => run(() => send('collapseGroups')));
-$('ungroupAllBtn').addEventListener('click', () => run(() => send('ungroupAll')));
+$('sortAlphabeticallyBtn').addEventListener('click', () => run(() => send('sortAlphabetically'), 'Sorting groups…'));
+$('collapseGroupsBtn').addEventListener('click', () => run(() => send('collapseGroups'), 'Collapsing groups…'));
+$('ungroupAllBtn').addEventListener('click', () => run(() => send('ungroupAll'), 'Ungrouping tabs…'));
 $('undoBtn').addEventListener('click', () => run(async () => {
   const { undone } = await send('undo');
   return undone ? 'Last change undone.' : 'Nothing to undo.';
-}));
+}, 'Undoing…'));
 
 $('dedupTabsBtn').addEventListener('click', () => run(async () => {
   const duplicates = await send('findDuplicates');

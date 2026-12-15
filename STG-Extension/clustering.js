@@ -50,7 +50,8 @@ export function tabSimilarity(a, b, idf) {
   const text = semantic ? Math.max(words, semanticSimilarity(a.vector, b.vector)) : words;
   const sameHostScore = semantic ? SEMANTIC_SAME_HOST_SCORE : SAME_HOST_SCORE;
   const sameDomainScore = semantic ? SEMANTIC_SAME_DOMAIN_SCORE : SAME_DOMAIN_SCORE;
-  const site = !sameDomain ? 0 : a.site.host === b.site.host ? sameHostScore : sameDomainScore;
+  // Un sitio ignorado no une sus pestañas: solo cuenta de qué trata cada una
+  const site = !sameDomain || a.ignoredSite || b.ignoredSite ? 0 : a.site.host === b.site.host ? sameHostScore : sameDomainScore;
   const opener = a.openerTabId === b.tabId || b.openerTabId === a.tabId ? OPENER_SCORE : 0;
   return 1 - (1 - text) * (1 - site) * (1 - opener);
 }
