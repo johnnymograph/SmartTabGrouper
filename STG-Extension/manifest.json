@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Smart Tab Grouper",
-  "version": "2.9.0",
+  "version": "2.10.0",
   "description": "Groups your tabs by site and topic, with your own rules, a tab finder and a drag-and-drop board.",
   "icons": {
     "16": "icons/icon-16.png",
@@ -33,8 +33,8 @@
   "commands": {
     "organize-tabs-shortcut": {
       "suggested_key": {
-        "default": "Ctrl+Shift+O",
-        "mac": "Command+Shift+O"
+        "default": "Alt+Shift+O",
+        "mac": "Alt+Shift+O"
       },
       "description": "Organize tabs"
     }

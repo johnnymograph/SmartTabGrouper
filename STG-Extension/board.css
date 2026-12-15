@@ -183,7 +183,8 @@ kbd { padding: 2px 7px; font-family: ui-monospace, monospace; background: var(--
 .rule input { flex: 1 1 130px; min-width: 0; }
 .rule .rule-value { flex: 2 1 180px; }
 .rule button { margin-left: auto; }
-.setting-actions { display: flex; align-items: center; gap: 12px; }
+.setting-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.share { margin-top: 18px; padding-top: 16px; }
 .scale { display: flex; align-items: center; gap: 12px; color: var(--muted); }
 .scale input { width: 220px; min-width: 0; accent-color: var(--accent); }
 
@@ -261,7 +262,8 @@ dialog ul { max-height: 45vh; margin: 0 0 12px; padding: 0; list-style: none; ov
 .review-text > span, #pasteList li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .review-text .reason { color: light-dark(#b45309, #fbbf24); font-size: 12px; }
 #pasteList li { padding: 6px 0; border-top: 1px solid var(--border); }
-#pasteList span { color: var(--muted); }
+#rulesImportList li { padding: 6px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+#pasteList span, #rulesImportList span { color: var(--muted); }
 
 #transferBanner {
   display: flex;

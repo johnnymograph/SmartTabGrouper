@@ -42,6 +42,19 @@
         <button id="addRuleBtn">Add rule</button>
         <span id="rulesStatus" class="hint" role="status"></span>
       </div>
+      <div class="setting share">
+        <div>
+          <strong>Copy or back up your rules</strong>
+          <div class="hint">Each browser profile has its own rules.</div>
+        </div>
+        <div class="setting-actions">
+          <button id="copyRulesBtn">Copy rules</button>
+          <button id="pasteRulesBtn">Paste rules</button>
+          <button id="saveRulesBtn">Save to file</button>
+          <button id="loadRulesBtn">Load from file</button>
+          <input type="file" id="rulesFileInput" accept=".json,application/json" hidden>
+        </div>
+      </div>
       <datalist id="groupNames"></datalist>
     </section>
 
@@ -126,6 +139,16 @@
     <div class="dialog-actions">
       <button type="button" id="pasteCancel">Cancel</button>
       <button type="button" id="pasteSubmit" class="primary"></button>
+    </div>
+  </dialog>
+
+  <dialog id="rulesImportDialog" class="wide" aria-labelledby="rulesImportTitle">
+    <h2 id="rulesImportTitle"></h2>
+    <p id="rulesImportText" role="status"></p>
+    <ul id="rulesImportList"></ul>
+    <div class="dialog-actions">
+      <button type="button" id="rulesImportCancel">Cancel</button>
+      <button type="button" id="rulesImportSubmit" class="primary"></button>
     </div>
   </dialog>
 

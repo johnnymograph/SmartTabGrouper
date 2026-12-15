@@ -19,3 +19,14 @@ STG-Extension/models/Xenova/paraphrase-multilingual-MiniLM-L12-v2/
   tokenizer_config.json
   onnx/model_quantized.onnx
 ```
+
+## Pruebas
+
+Necesitan [Node.js](https://nodejs.org) 22 o posterior y Chrome. Abren un Chrome aparte, con un perfil temporal,
+y no tocan tu navegador:
+
+```
+npm test
+```
+
+Si Chrome no está en su carpeta habitual, indica su ruta en la variable `CHROME_PATH`.

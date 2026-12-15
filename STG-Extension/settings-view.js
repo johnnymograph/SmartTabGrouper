@@ -1,5 +1,7 @@
 // Vista de ajustes del tablero: reglas, agrupamiento, modelo y atajo
 import { send } from './messages.js';
+import { mergeRules } from './rules-file.js';
+import { setupRuleSharing } from './rules-share-view.js';
 import { isCompleteRule, isSameRule, loadRules, saveRules } from './rules.js';
 import { DEFAULT_MIN_TABS, DEFAULT_THRESHOLD } from './settings.js';
 import { compareGroups } from './text-utils.js';
@@ -154,6 +156,21 @@ async function loadGroupNames() {
   const names = new Set([...groups.map(group => group.title), ...rows.map(rule => rule.group).filter(Boolean)]);
   $('groupNames').replaceChildren(...[...names].map(name => new Option(name, name)));
 }
+
+setupRuleSharing({
+  getRules: async () => {
+    await flushRules();
+    return loadRules();
+  },
+  addRules: async incoming => {
+    await flushRules();
+    await saveRules(mergeRules(await loadRules(), incoming));
+    await reloadRules();
+    showRuleStatus('Rules added. They apply the next time you organize.');
+  },
+  describeAction: rule => (rule.action === 'group' ? `${ACTIONS.group} ${rule.group}` : ACTIONS[rule.action]),
+  showStatus: (text, isError) => showStatus('rulesStatus', text, isError)
+});
 
 $('addRuleBtn').addEventListener('click', () => startRule());
 $('rulesList').addEventListener('focusin', event => {

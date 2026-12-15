@@ -65,13 +65,26 @@ for (const name of ['onCreated', 'onUpdated']) {
 }
 chrome.runtime.onStartup.addListener(() => forgetGroupIds().catch(console.error));
 
-// Listener del atajo de teclado
+// Con el atajo no hay popup a la vista: el resultado se muestra un momento sobre el icono
+const BADGE_MS = 4000;
+let badgeTimer = null;
+async function showBadge(text, { color = '#2563eb', keep = false } = {}) {
+  clearTimeout(badgeTimer);
+  await chrome.action.setBadgeBackgroundColor({ color });
+  await chrome.action.setBadgeTextColor({ color: '#ffffff' });
+  await chrome.action.setBadgeText({ text });
+  if (!keep) badgeTimer = setTimeout(() => chrome.action.setBadgeText({ text: '' }), BADGE_MS);
+}
+
 chrome.commands.onCommand.addListener(async (command, tab) => {
   if (command !== 'organize-tabs-shortcut') return;
   try {
+    await showBadge('…', { keep: true });
     const windowId = tab?.windowId ?? (await chrome.windows.getLastFocused()).id;
-    await enqueue(() => organizeTabs({ windowId }));
+    const { grouped, ungrouped } = await enqueue(() => organizeTabs({ windowId }));
+    await showBadge(String(grouped + ungrouped));
   } catch (e) {
     console.error('Error al organizar con el atajo:', e);
+    await showBadge('!', { color: '#dc2626' }).catch(console.error);
   }
 });
