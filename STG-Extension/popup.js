@@ -103,6 +103,7 @@ async function openAndClose(hash) {
   window.close();
 }
 $('boardBtn').addEventListener('click', () => openAndClose('#tabs'));
+$('pasteTabsBtn').addEventListener('click', () => openAndClose('#tabs?paste=1'));
 $('settingsBtn').addEventListener('click', () => openAndClose('#settings'));
 
 // Solo las páginas web pueden tener una regla de sitio

@@ -3,6 +3,7 @@ import { compileRules, loadRules, upsertRule } from './rules.js';
 import { NO_GROUP } from './settings.js';
 import { flushRules, showSettings, startRule } from './settings-view.js';
 import { compareGroups, groupName, normalizeText, parseSite } from './text-utils.js';
+import { setupTransfer } from './transfer-view.js';
 
 const $ = id => document.getElementById(id);
 const board = $('board');
@@ -31,7 +32,7 @@ const allTabs = () => windows.flatMap(window => window.tabs);
 
 function showError(error) {
   console.error(error);
-  $('message').textContent = 'That change could not be made. The board now shows the current state of your tabs.';
+  $('message').textContent = 'That change could not be made. Please try again.';
   $('message').hidden = false;
 }
 
@@ -98,6 +99,7 @@ async function loadWindows() {
 async function refresh() {
   await loadWindows();
   render();
+  await transfer.sync();
   $('undoBtn').disabled = !(await send('canUndo', { windowId: undoWindowId }));
 }
 
@@ -374,6 +376,15 @@ async function goToTab(tabId) {
   await chrome.windows.update(tab.windowId, { focused: true });
 }
 
+const transfer = setupTransfer({
+  windowId: ownTab.windowId,
+  goToTab,
+  showToast,
+  onError: showError,
+  onCopied: clearSelection
+});
+const copyTabs = tabIds => transfer.startCopy(tabIds).catch(showError);
+
 // ---------- Menús ----------
 
 // items: [{ label, color, action }]
@@ -444,6 +455,9 @@ function openTabMenu(tabId, x, y) {
     }
   }
   const tabs = allTabs().filter(tab => tabIds.includes(tab.id));
+  if (tabs.every(tab => !tab.pinned)) {
+    items.push({ label: `Copy ${tabIds.length > 1 ? `${tabIds.length} tabs` : 'tab'} to another profile…`, action: () => copyTabs(tabIds) });
+  }
   const site = sharedSite(tabs);
   if (site) items.push({ label: `Rule for ${site}…`, action: () => openRuleMenu(site, tabs, x, y) });
   items.push({
@@ -504,6 +518,7 @@ function openGroupMenu(groupId, x, y) {
         if (title !== null) await perform(() => send('renameGroup', { groupId, title }));
       }
     },
+    { label: 'Copy group to another profile…', action: () => copyTabs(tabIds) },
     { label: 'Ungroup tabs', action: () => removeFromGroup(tabIds) }
   ], x, y);
 }
@@ -638,6 +653,10 @@ async function showView() {
   if (!inSettings) {
     await flushRules();
     renderSelection();
+    if (new URLSearchParams(query).has('paste')) {
+      history.replaceState(null, '', '#tabs');
+      transfer.showPaste();
+    }
     return;
   }
   $('selectionBar').hidden = true;
@@ -670,6 +689,7 @@ $('search').addEventListener('input', () => {
   render();
 });
 $('undoBtn').addEventListener('click', () => perform(() => send('undo', { windowId: undoWindowId })));
+$('copyBtn').addEventListener('click', () => copyTabs(inBoardOrder(selected)));
 $('clearBtn').addEventListener('click', clearSelection);
 $('ungroupBtn').addEventListener('click', () => removeFromGroup(inBoardOrder(selected)));
 $('moveBtn').addEventListener('click', event => {
@@ -677,7 +697,7 @@ $('moveBtn').addEventListener('click', event => {
   openMoveMenu(inBoardOrder(selected), left, top);
 });
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && !menu.matches(':popover-open') && !$('nameDialog').open && selected.size > 0) {
+  if (event.key === 'Escape' && !menu.matches(':popover-open') && !document.querySelector('dialog[open]') && selected.size > 0) {
     clearSelection();
   }
 });

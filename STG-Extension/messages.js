@@ -6,7 +6,7 @@ export async function send(action, data = {}) {
 }
 
 // El tablero se abre una sola vez: si ya existe, se muestra
-// hash: '#tabs', '#settings' o '#settings?site=ejemplo.com'
+// hash: '#tabs', '#tabs?paste=1', '#settings' o '#settings?site=ejemplo.com'
 export async function openBoard(hash = '#tabs') {
   const url = chrome.runtime.getURL('board.html');
   const existing = (await chrome.tabs.query({})).find(tab => tab.url?.split(/[?#]/)[0] === url);

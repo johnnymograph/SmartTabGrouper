@@ -16,12 +16,20 @@
     <div id="boardTools">
     <input type="search" id="search" placeholder="Search by title, URL or group…" aria-label="Search tabs" autofocus>
     <span id="summary" role="status"></span>
+    <button id="pasteBtn" title="Open tabs you copied in another profile">Paste tabs</button>
     <button id="undoBtn" disabled>Undo</button>
     <button id="organizeBtn" class="primary">Organize tabs</button>
     </div>
   </header>
 
   <p id="message" role="alert" hidden></p>
+  <section id="transferBanner" aria-label="Copied tabs" hidden>
+    <span id="transferText" role="status"></span>
+    <button id="transferClose" class="primary"></button>
+    <button id="transferKeep"></button>
+    <button id="transferCopy">Copy again</button>
+  </section>
+
   <main id="board"></main>
 
   <main id="settings" hidden>
@@ -78,11 +86,33 @@
   <div id="selectionBar" hidden>
     <strong id="selectionCount"></strong>
     <button id="moveBtn">Move to group…</button>
+    <button id="copyBtn">Copy to another profile…</button>
     <button id="ungroupBtn">Remove from group</button>
     <button id="clearBtn">Clear selection</button>
   </div>
 
   <div id="menu" role="menu" popover></div>
+
+  <dialog id="reviewDialog" class="wide" aria-labelledby="reviewTitle">
+    <h2 id="reviewTitle"></h2>
+    <p id="reviewSummary"></p>
+    <ul id="reviewList"></ul>
+    <p class="hint">Uploads, silent calls and unfinished forms can’t always be detected. Check those tabs yourself.</p>
+    <div class="dialog-actions">
+      <button type="button" id="reviewCancel">Cancel</button>
+      <button type="button" id="reviewSubmit" class="primary"></button>
+    </div>
+  </dialog>
+
+  <dialog id="pasteDialog" class="wide" aria-labelledby="pasteTitle">
+    <h2 id="pasteTitle"></h2>
+    <p id="pasteText" role="status"></p>
+    <ul id="pasteList"></ul>
+    <div class="dialog-actions">
+      <button type="button" id="pasteCancel">Cancel</button>
+      <button type="button" id="pasteSubmit" class="primary"></button>
+    </div>
+  </dialog>
 
   <dialog id="nameDialog">
     <form method="dialog">

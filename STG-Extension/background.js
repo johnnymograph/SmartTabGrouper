@@ -7,6 +7,7 @@ import {
   closeDuplicateTabs
 } from './tab-grouper.js';
 import { moveTabs, renameGroup } from './tab-mover.js';
+import { openTabs } from './tab-opener.js';
 import { canUndo, undoLastChange } from './undo.js';
 import { downloadModel, deleteModel, getModelState, setModelState } from './semantic.js';
 import { loadSettings } from './settings.js';
@@ -26,6 +27,7 @@ const actions = {
   undo: ({ windowId }) => undoLastChange(windowId),
   moveTabs: request => moveTabs(request),
   renameGroup: request => renameGroup(request),
+  openTabs: request => openTabs(request),
   getModelState: () => getModelState(),
   downloadModel: () => downloadModel(),
   deleteModel: () => deleteModel(),
