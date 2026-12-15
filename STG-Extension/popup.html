@@ -58,7 +58,7 @@
 
     .toolbar {
       display: grid;
-      grid-template-columns: repeat(3, 1fr);
+      grid-template-columns: repeat(2, 1fr);
       gap: 5px;
       margin-bottom: 10px;
     }
@@ -152,21 +152,11 @@
     }
     .btn-link:hover { text-decoration: underline; }
 
-    .ram-tip {
-      margin-top: 10px;
-      font-size: 11px;
-      color: #94a3b8;
-      text-align: center;
-    }
-    .ram-tip kbd {
-      background: #f1f5f9;
-      border: 1px solid #cbd5e1;
-      border-radius: 3px;
-      padding: 1px 4px;
-      font-family: monospace;
-      font-size: 10px;
-      color: #475569;
-    }
+    .ram-tip { align-self: center; font-size: 11px; color: #64748b; text-align: center; cursor: help; }
+    #reopenBtn { display: block; margin: 0 auto 10px; padding: 5px 14px; }
+    details { margin-bottom: 10px; }
+    details .toolbar { margin: 8px 0 0; }
+    summary { font-size: 12px; color: #475569; cursor: pointer; }
   </style>
 </head>
 <body>
@@ -183,15 +173,12 @@
   </label>
 
   <div class="toolbar">
-    <button id="sortAlphabeticallyBtn" data-action class="btn-icon" title="Sort groups A-Z">🔤 Sort</button>
-    <button id="collapseGroupsBtn" data-action class="btn-icon" title="Minimize all groups">📁 Collapse</button>
-    <button id="dedupTabsBtn" data-action class="btn-icon" title="Close duplicate tabs in current window">🧹 Dedup</button>
-    <button id="ungroupAllBtn" data-action class="btn-icon btn-danger" title="Ungroup all tabs">🔓 Ungroup</button>
-    <button id="undoBtn" data-action class="btn-icon" title="Undo the last organize, sort or ungroup" disabled>↩️ Undo</button>
+    <button id="undoBtn" data-action class="btn-icon" title="Undo the last change, or reopen the tabs you just closed" disabled>↩️ Undo</button>
     <button id="boardBtn" class="btn-icon" title="See all your tabs on a full page and drag them between groups">🗂️ Board</button>
   </div>
 
   <div id="statusMessage" class="status" role="status"></div>
+  <button id="reopenBtn" data-action class="btn-icon" hidden>Reopen</button>
 
   <div id="duplicatesPanel" class="duplicates" hidden>
     <strong id="duplicatesTitle"></strong>
@@ -210,16 +197,23 @@
     <span><strong id="groupsCount">0</strong> groups</span>
   </div>
 
+  <details>
+    <summary>More</summary>
+    <div class="toolbar">
+      <button id="dedupTabsBtn" data-action class="btn-icon" title="Find repeated tabs in this window. You confirm before they close.">🧹 Close duplicates</button>
+      <button id="sortAlphabeticallyBtn" data-action class="btn-icon" title="Sort groups by name">🔤 Sort groups A–Z</button>
+      <button id="collapseGroupsBtn" data-action class="btn-icon" title="Collapse every group in this window">📁 Collapse groups</button>
+      <button id="ungroupAllBtn" data-action class="btn-icon btn-danger" title="Remove every group in this window. Your tabs stay open.">🔓 Ungroup all</button>
+      <button id="pasteTabsBtn" class="btn-icon" title="Open tabs you copied in another profile">📋 Paste tabs</button>
+      <span class="ram-tip" tabindex="0" title="Press Shift+Esc to open the browser’s task manager and see which tabs use the most memory.">💡 RAM usage</span>
+    </div>
+  </details>
+
   <div class="links">
     <button id="siteRuleBtn" class="btn-link" hidden>+ Rule for this site</button>
-    <button id="pasteTabsBtn" class="btn-link" title="Open tabs you copied in another profile">Paste tabs</button>
     <button id="settingsBtn" class="btn-link">⚙️ Settings</button>
   </div>
 
-  <div class="ram-tip" title="Open Chrome's native Task Manager to check RAM usage per tab">
-    💡 RAM usage: press <kbd>Shift</kbd> + <kbd>Esc</kbd>
-  </div>
-  
   <script type="module" src="popup.js"></script>
 </body>
 </html>

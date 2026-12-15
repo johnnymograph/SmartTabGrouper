@@ -66,7 +66,8 @@ nav a[aria-current] { color: var(--text); background: var(--selected); }
 
 /* Una sección por ventana: pestañas sueltas a la izquierda, grupos a la derecha */
 .window { padding: 16px 20px 0; }
-.window h2 { margin: 0 0 10px; font-size: 13px; color: var(--muted); }
+.window-title { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; }
+.window h2 { margin: 0; font-size: 13px; color: var(--muted); }
 .window-body { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 16px; align-items: start; }
 .loose {
   position: sticky;
@@ -111,6 +112,7 @@ nav a[aria-current] { color: var(--text); background: var(--selected); }
 .column-header[data-color="orange"] { background: #fcad70; color: #3c2000; }
 .column-header .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .column-header .count { flex: none; font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.column-header .kept { flex: none; font-size: 13px; }
 .column-header .more { margin-left: auto; padding: 0 8px; border-color: transparent; background: none; color: inherit; }
 .column-header .more:hover { background: rgb(0 0 0 / 0.2); }
 .column-header .more:focus-visible { outline-color: currentColor; outline-offset: -2px; }
@@ -146,6 +148,8 @@ nav a[aria-current] { color: var(--text); background: var(--selected); }
   white-space: nowrap;
 }
 .tab .open:hover { background: none; text-decoration: underline; }
+.tab .close { flex: none; padding: 2px 6px; border: 0; background: none; color: var(--muted); }
+.tab .close:hover { color: #fff; background: #d93025; }
 .tab .sound { flex: none; padding: 2px 4px; border: 0; background: none; }
 
 /* Destinos al arrastrar */
@@ -160,12 +164,16 @@ nav a[aria-current] { color: var(--text); background: var(--selected); }
 .new-group { flex: none; padding: 12px; background: none; border: 1px dashed var(--muted); color: var(--muted); }
 
 /* Ajustes */
-#settings { max-width: 860px; margin: 0 auto; padding: 20px; }
-#settings section { margin-bottom: 16px; padding: 18px 20px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
-#settings h2 { margin: 0 0 8px; font-size: 16px; }
-#settings p { margin: 0 0 12px; }
-#settings label { display: block; margin-bottom: 6px; font-weight: 600; }
-#settings .check { display: flex; align-items: center; gap: 8px; }
+#settings { max-width: 900px; margin: 0 auto; padding: 24px 20px; font-size: 14px; }
+#settings section { margin-bottom: 20px; padding: 22px 24px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
+#settings h2 { margin: 0 0 6px; font-size: 20px; }
+#settings p { margin: 0 0 14px; }
+#settings section > p:first-of-type { color: var(--muted); }
+#settings #groupingStatus { margin: 0; }
+#settings label { font-weight: 600; }
+/* Nombre a la izquierda, control a la derecha */
+.setting { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 20px; min-height: 52px; padding: 8px 0; border-top: 1px solid var(--border); }
+.setting input[type="checkbox"] { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
 .hint { color: var(--muted); }
 .hint.error { color: light-dark(#b91c1c, #fca5a5); }
 select { padding: 7px 8px; font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
@@ -176,8 +184,8 @@ kbd { padding: 2px 7px; font-family: ui-monospace, monospace; background: var(--
 .rule .rule-value { flex: 2 1 180px; }
 .rule button { margin-left: auto; }
 .setting-actions { display: flex; align-items: center; gap: 12px; }
-.scale { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; color: var(--muted); }
-.scale input { flex: 1; max-width: 320px; accent-color: var(--accent); }
+.scale { display: flex; align-items: center; gap: 12px; color: var(--muted); }
+.scale input { width: 220px; min-width: 0; accent-color: var(--accent); }
 
 #toast {
   position: fixed;
@@ -196,6 +204,8 @@ kbd { padding: 2px 7px; font-family: ui-monospace, monospace; background: var(--
   border-radius: 10px;
   box-shadow: 0 6px 24px rgb(0 0 0 / 0.3);
 }
+/* Por encima de la barra de selección */
+.selecting #toast { bottom: 88px; }
 #toast button { color: #fff; background: none; border-color: #6b7280; }
 #toast button:hover { background: #374151; }
 #toast #toastClose { border-color: transparent; padding: 6px 8px; }

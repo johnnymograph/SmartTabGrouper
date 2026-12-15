@@ -1,4 +1,5 @@
-import { describeOrganize, send } from './messages.js';
+import { loadKeptGroups } from './kept-groups.js';
+import { describeClose, describeOrganize, describeUndo, send } from './messages.js';
 import { compileRules, loadRules, upsertRule } from './rules.js';
 import { NO_GROUP } from './settings.js';
 import { flushRules, showSettings, startRule } from './settings-view.js';
@@ -15,7 +16,8 @@ const selected = new Set(); // ids de pestañas
 let lastChecked = null;    // para seleccionar un rango con Shift
 let draggedIds = null;
 let renderPending = false;
-let undoWindowId = ownTab.windowId;
+let organizingId = null;   // ventana que se está organizando
+let isKept = () => false;  // grupos que Organize no cambia
 
 // ---------- Utilidades ----------
 
@@ -40,6 +42,7 @@ function showError(error) {
 // Devuelve si se completó.
 async function perform(task) {
   $('message').hidden = true;
+  hideToast(); // su acción se refiere al cambio anterior
   let done = true;
   try {
     await task();
@@ -79,10 +82,12 @@ $('toast').addEventListener('mouseleave', () => { toastTimer = setTimeout(hideTo
 // ---------- Datos ----------
 
 async function loadWindows() {
-  const [openWindows, groups] = await Promise.all([
+  const [openWindows, groups, kept] = await Promise.all([
     chrome.windows.getAll({ populate: true, windowTypes: ['normal'] }),
-    chrome.tabGroups.query({})
+    chrome.tabGroups.query({}),
+    loadKeptGroups()
   ]);
+  isKept = kept;
   windows = openWindows
     .filter(window => window.incognito === ownTab.incognito)
     .sort((a, b) => Number(b.id === ownTab.windowId) - Number(a.id === ownTab.windowId))
@@ -100,7 +105,7 @@ async function refresh() {
   await loadWindows();
   render();
   await transfer.sync();
-  $('undoBtn').disabled = !(await send('canUndo', { windowId: undoWindowId }));
+  $('undoBtn').disabled = !(await send('canUndo'));
 }
 
 // Los cambios hechos en el navegador llegan en ráfagas y se muestran juntos
@@ -157,10 +162,15 @@ function createTab(tab) {
     sound.setAttribute('aria-label', sound.title);
     row.append(sound);
   }
+
+  const close = element('button', 'close', '✕');
+  close.title = 'Close tab';
+  close.setAttribute('aria-label', `Close ${tabName(tab)}`);
+  row.append(close);
   return row;
 }
 
-function createColumn({ key, name, color, windowId, groupId, tabs, total, isGroup }) {
+function createColumn({ key, name, color, windowId, groupId, tabs, total, isGroup, kept }) {
   const column = element('section', 'column');
   column.dataset.windowId = windowId;
   if (groupId !== undefined) column.dataset.groupId = groupId;
@@ -170,6 +180,13 @@ function createColumn({ key, name, color, windowId, groupId, tabs, total, isGrou
   const label = element('span', 'name', name);
   label.title = name;
   header.append(label, element('span', 'count', tabs.length === total ? total : `${tabs.length} of ${total}`));
+  if (kept) {
+    const lock = element('span', 'kept', '🔒');
+    lock.title = 'Organize doesn’t change this group';
+    lock.setAttribute('role', 'img');
+    lock.setAttribute('aria-label', lock.title);
+    header.append(lock);
+  }
   if (isGroup) {
     const more = element('button', 'more', '⋯');
     more.dataset.focusKey = `more-${groupId}`;
@@ -192,7 +209,13 @@ function createWindow(window, matches, searching) {
   const section = element('section', 'window');
   if (windows.length > 1) {
     const name = window.id === ownTab.windowId ? 'This window' : `Window ${windows.indexOf(window) + 1}`;
-    section.append(element('h2', '', `${name} · ${plural(window.tabs.length, 'tab')}`));
+    const title = element('div', 'window-title');
+    const organize = element('button', 'organize', organizingId === window.id ? 'Organizing…' : 'Organize this window');
+    organize.dataset.windowId = window.id;
+    organize.dataset.focusKey = `organize-${window.id}`;
+    organize.disabled = organizingId !== null;
+    title.append(element('h2', '', `${name} · ${plural(window.tabs.length, 'tab')}`), organize);
+    section.append(title);
   }
 
   const loose = element('div', 'loose');
@@ -226,6 +249,7 @@ function createWindow(window, matches, searching) {
       key: `group-${group.id}`,
       name: groupName(group),
       color: group.color,
+      kept: isKept(group),
       windowId: window.id,
       groupId: group.id,
       tabs: visible.filter(inGroup),
@@ -266,12 +290,17 @@ function render() {
   $('summary').textContent = searching
     ? `${board.querySelectorAll('.tab').length} of ${plural(allTabs().length, 'tab')}`
     : `${plural(allTabs().length, 'tab')} · ${plural(groupCount, 'group')}`;
+  // Con varias ventanas, cada una tiene su propio botón
+  $('organizeBtn').hidden = windows.length > 1;
+  $('organizeBtn').disabled = organizingId !== null;
+  $('organizeBtn').textContent = organizingId === null ? 'Organize tabs' : 'Organizing…';
   renderSelection();
 }
 
 function renderSelection() {
   document.body.classList.toggle('selecting', selected.size > 0);
   $('selectionBar').hidden = selected.size === 0 || board.hidden;
+  $('closeBtn').textContent = selected.size > 1 ? `Close ${selected.size} tabs…` : 'Close tab';
   $('selectionCount').textContent = `${plural(selected.size, 'tab')} selected`;
 }
 
@@ -338,7 +367,6 @@ async function moveTabs(tabIds, target) {
   // Reordenar dentro del mismo grupo no es una corrección
   const changesGroup = target.newGroupTitle || tabs.some(tab => tab.groupId !== target.groupId);
   const done = await perform(async () => {
-    undoWindowId = target.windowId;
     await send('moveTabs', { tabIds, ...target });
     selected.clear();
     lastChecked = null;
@@ -494,7 +522,11 @@ function openRuleMenu(site, tabs, x, y) {
 
 // Cerrar varias a la vez pide confirmación en el mismo menú
 function closeTabs(tabIds, x, y) {
-  const close = () => perform(() => chrome.tabs.remove(tabIds));
+  const close = async () => {
+    let result;
+    const done = await perform(async () => { result = await send('closeTabs', { tabIds }); });
+    if (done) showToast(describeClose(result), result.closed > 0 ? { label: 'Reopen', run: undo } : undefined);
+  };
   if (tabIds.length === 1) {
     close();
     return;
@@ -503,6 +535,45 @@ function closeTabs(tabIds, x, y) {
     { label: 'Cancel', action: () => {} },
     { label: `Yes, close ${tabIds.length} tabs`, action: close }
   ], x, y);
+}
+
+async function undo() {
+  let result;
+  const done = await perform(async () => { result = await send('undo'); });
+  if (done) showToast(describeUndo(result));
+}
+
+async function organize(windowId) {
+  let result;
+  organizingId = windowId;
+  render();
+  const done = await perform(async () => {
+    try {
+      result = await send('organizeTabs', { windowId });
+    } finally {
+      organizingId = null;
+    }
+  });
+  if (done) showToast(describeOrganize(result));
+}
+
+async function keepGroup(group) {
+  let { title } = group;
+  // Sin nombre, la protección se perdería al reiniciar el navegador
+  if (!title) {
+    title = await askName({ label: 'Name this group to keep it as is', submit: 'Keep group' });
+    if (!title) return;
+  }
+  const done = await perform(async () => {
+    if (title !== group.title) await send('renameGroup', { groupId: group.id, title });
+    await send('setGroupKept', { groupId: group.id, kept: true });
+  });
+  if (done) showToast(`Organize won’t change ${title}. Only a rule for this group can add tabs to it.`);
+}
+
+async function releaseGroup(group) {
+  const done = await perform(() => send('setGroupKept', { groupId: group.id, kept: false }));
+  if (done) showToast(`Organize can change ${groupName(group)} again.`);
 }
 
 function openGroupMenu(groupId, x, y) {
@@ -518,8 +589,12 @@ function openGroupMenu(groupId, x, y) {
         if (title !== null) await perform(() => send('renameGroup', { groupId, title }));
       }
     },
+    isKept(group)
+      ? { label: 'Let Organize change this group', action: () => releaseGroup(group) }
+      : { label: 'Keep this group as is', action: () => keepGroup(group) },
     { label: 'Copy group to another profile…', action: () => copyTabs(tabIds) },
-    { label: 'Ungroup tabs', action: () => removeFromGroup(tabIds) }
+    { label: 'Ungroup tabs', action: () => removeFromGroup(tabIds) },
+    { label: tabIds.length > 1 ? `Close group (${tabIds.length} tabs)…` : 'Close group', action: () => closeTabs(tabIds, x, y) }
   ], x, y);
 }
 
@@ -537,12 +612,16 @@ board.addEventListener('click', event => {
     setSelected(range, target.checked);
   } else if (target.closest('.open')) {
     perform(() => goToTab(tabIdOf(target)));
+  } else if (target.closest('.close')) {
+    closeTabs([tabIdOf(target)]);
   } else if (target.closest('.sound')) {
     const tab = allTabs().find(item => item.id === tabIdOf(target));
     perform(() => chrome.tabs.update(tab.id, { muted: !tab.mutedInfo?.muted }));
   } else if (target.closest('.more')) {
     const { left, bottom } = target.getBoundingClientRect();
     openGroupMenu(Number(target.closest('.column').dataset.groupId), left, bottom + 4);
+  } else if (target.closest('.organize')) {
+    organize(Number(target.dataset.windowId));
   } else if (target.closest('.new-group') && selected.size > 0) {
     createGroup(inBoardOrder(selected), Number(target.closest('.new-group').dataset.windowId));
   }
@@ -672,29 +751,30 @@ window.addEventListener('hashchange', () => showView().catch(showError));
 
 // ---------- Cabecera y barra de selección ----------
 
-$('organizeBtn').addEventListener('click', async () => {
-  const button = $('organizeBtn');
-  button.disabled = true;
-  button.textContent = 'Organizing…';
-  let result;
-  undoWindowId = ownTab.windowId;
-  const done = await perform(async () => { result = await send('organizeTabs', { windowId: undoWindowId }); });
-  button.disabled = false;
-  button.textContent = 'Organize tabs';
-  if (done) showToast(describeOrganize(result));
-});
-
+$('organizeBtn').addEventListener('click', () => organize(ownTab.windowId));
 $('search').addEventListener('input', () => {
   lastChecked = null;
   render();
 });
-$('undoBtn').addEventListener('click', () => perform(() => send('undo', { windowId: undoWindowId })));
+$('undoBtn').addEventListener('click', undo);
 $('copyBtn').addEventListener('click', () => copyTabs(inBoardOrder(selected)));
+$('closeBtn').addEventListener('click', event => {
+  const { left, top } = event.target.getBoundingClientRect();
+  closeTabs(inBoardOrder(selected), left, top);
+});
 $('clearBtn').addEventListener('click', clearSelection);
 $('ungroupBtn').addEventListener('click', () => removeFromGroup(inBoardOrder(selected)));
 $('moveBtn').addEventListener('click', event => {
   const { left, top } = event.target.getBoundingClientRect();
   openMoveMenu(inBoardOrder(selected), left, top);
+});
+document.addEventListener('keydown', event => {
+  if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== 'z') return;
+  // Con texto en el buscador, Ctrl+Z corrige el texto
+  const typing = event.target.matches('input[type="search"], input[type="text"]') && event.target.value !== '';
+  if (typing || board.hidden || document.querySelector('dialog[open]')) return;
+  event.preventDefault();
+  if (!event.repeat) undo();
 });
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && !menu.matches(':popover-open') && !document.querySelector('dialog[open]') && selected.size > 0) {
@@ -712,6 +792,9 @@ chrome.tabs.onUpdated.addListener((tabId, change) => {
   if (tabId !== ownTab.id && shown.some(key => key in change)) scheduleRefresh();
 });
 for (const name of ['onCreated', 'onRemoved', 'onMoved', 'onUpdated']) chrome.tabGroups[name].addListener(scheduleRefresh);
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes.keptGroups) scheduleRefresh();
+});
 
 await refresh().catch(showError);
 await showView().catch(showError);

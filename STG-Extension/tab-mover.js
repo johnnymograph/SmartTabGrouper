@@ -67,5 +67,7 @@ export async function moveTabs({ tabIds, windowId, groupId = NO_GROUP, beforeTab
 }
 
 export async function renameGroup({ groupId, title }) {
+  const { windowId } = await chrome.tabGroups.get(groupId);
+  await saveSnapshot(windowId);
   await chrome.tabGroups.update(groupId, { title });
 }

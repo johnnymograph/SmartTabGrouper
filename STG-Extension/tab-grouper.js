@@ -7,9 +7,11 @@ import {
   normalizeText
 } from './text-utils.js';
 import { clusterTabs } from './clustering.js';
+import { loadKeptGroups } from './kept-groups.js';
 import { compileRules } from './rules.js';
 import { embedTexts } from './semantic.js';
 import { GROUP_COLORS, NO_GROUP } from './settings.js';
+import { closeTabs } from './tab-closer.js';
 import { saveSnapshot } from './undo.js';
 
 // ---------- Agrupar ----------
@@ -50,7 +52,12 @@ export async function groupTabsSemantically({ windowId, includeGrouped, threshol
     .filter(tab => !tab.pinned && !tab.url?.startsWith(ownPages))
     .map(tab => ({ ...tab, ...resolve(tab) }));
   const existingGroups = await chrome.tabGroups.query({ windowId });
-  const candidates = tabs.filter(tab => includeGrouped || tab.groupId === NO_GROUP);
+  // De un grupo protegido no sale nada, y solo entra lo que una regla mande a él por su nombre
+  const isKept = await loadKeptGroups();
+  const keptGroups = existingGroups.filter(isKept);
+  const keptIds = new Set(keptGroups.map(group => group.id));
+  const candidates = tabs.filter(tab =>
+    tab.groupId === NO_GROUP || (includeGrouped && !keptIds.has(tab.groupId)));
 
   // Grupos existentes a los que se pueden añadir pestañas
   const groupIdByTitle = new Map();
@@ -81,9 +88,10 @@ export async function groupTabsSemantically({ windowId, includeGrouped, threshol
     .map(tab => describeTab(tab, tab.ignored));
   if (!includeGrouped) {
     // Los grupos actuales participan para recibir las pestañas parecidas, salvo los de nombre ignorado
-    const closedGroups = new Set(
-      existingGroups.filter(group => isIgnoredTitle(group.title, ignoredTitles)).map(group => group.id)
-    );
+    const closedGroups = new Set([
+      ...keptIds,
+      ...existingGroups.filter(group => isIgnoredTitle(group.title, ignoredTitles)).map(group => group.id)
+    ]);
     for (const tab of tabs) {
       if (tab.groupId === NO_GROUP || closedGroups.has(tab.groupId) || !isWebPage(tab)) continue;
       items.push({ ...describeTab(tab, tab.ignored), groupId: tab.groupId });
@@ -117,7 +125,7 @@ export async function groupTabsSemantically({ windowId, includeGrouped, threshol
   // Los grupos grandes eligen nombre primero
   newClusters.sort((a, b) => b.length - a.length);
   const suggestions = await suggestTitles(newClusters);
-  const usedTitles = new Set(ruleTitles);
+  const usedTitles = new Set([...ruleTitles, ...keptGroups.map(group => normalizeText(group.title))]);
   for (const cluster of newClusters) {
     const title = generateConceptTitle(cluster, usedTitles, suggestions.get(cluster), ignoredTitles);
     const key = normalizeText(title);
@@ -224,6 +232,5 @@ export async function findDuplicateTabs(windowId) {
 export async function closeDuplicateTabs(windowId, confirmedIds) {
   // Se vuelve a comprobar: alguna pestaña pudo cambiar desde que se mostró la lista
   const tabIds = (await findDuplicateTabs(windowId)).map(tab => tab.id).filter(id => confirmedIds.includes(id));
-  if (tabIds.length > 0) await chrome.tabs.remove(tabIds);
-  return { closed: tabIds.length };
+  return closeTabs({ tabIds });
 }

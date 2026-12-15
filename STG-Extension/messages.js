@@ -18,11 +18,25 @@ export async function openBoard(hash = '#tabs') {
   await chrome.windows.update(existing.windowId, { focused: true });
 }
 
+const countTabs = number => `${number} ${number === 1 ? 'tab' : 'tabs'}`;
+
+export function describeClose({ closed, open }) {
+  const parts = [];
+  if (closed > 0 || open === 0) parts.push(`${countTabs(closed)} closed.`);
+  if (open > 0) parts.push(`${countTabs(open)} still open: the page may be asking you to confirm.`);
+  return parts.join(' ');
+}
+
+export function describeUndo({ undone, reopened = 0, failed = 0 }) {
+  if (failed > 0) return `${countTabs(reopened)} reopened. ${failed} could not be reopened.`;
+  if (!undone) return 'Nothing to undo.';
+  return reopened > 0 ? `${countTabs(reopened)} reopened.` : 'Last change undone.';
+}
+
 export function describeOrganize({ grouped, ungrouped, modelFailed }) {
   if (modelFailed) return `AI model unavailable: grouped ${grouped} by words only.`;
-  const count = number => `${number} ${number === 1 ? 'tab' : 'tabs'}`;
   const parts = [];
-  if (grouped > 0) parts.push(`${count(grouped)} grouped.`);
-  if (ungrouped > 0) parts.push(`${count(ungrouped)} removed from groups by your rules.`);
+  if (grouped > 0) parts.push(`${countTabs(grouped)} grouped.`);
+  if (ungrouped > 0) parts.push(`${countTabs(ungrouped)} removed from groups by your rules.`);
   return parts.join(' ') || 'No new tabs to group.';
 }

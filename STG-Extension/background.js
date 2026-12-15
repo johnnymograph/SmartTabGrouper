@@ -6,6 +6,8 @@ import {
   findDuplicateTabs,
   closeDuplicateTabs
 } from './tab-grouper.js';
+import { forgetGroupIds, setGroupKept, trackGroup } from './kept-groups.js';
+import { closeTabs } from './tab-closer.js';
 import { moveTabs, renameGroup } from './tab-mover.js';
 import { openTabs } from './tab-opener.js';
 import { canUndo, undoLastChange } from './undo.js';
@@ -23,6 +25,8 @@ const actions = {
   ungroupAll: ({ windowId }) => ungroupAllTabs(windowId),
   findDuplicates: ({ windowId }) => findDuplicateTabs(windowId),
   closeDuplicates: ({ windowId, tabIds }) => closeDuplicateTabs(windowId, tabIds),
+  closeTabs: request => closeTabs(request),
+  setGroupKept: request => setGroupKept(request),
   canUndo: ({ windowId }) => canUndo(windowId),
   undo: ({ windowId }) => undoLastChange(windowId),
   moveTabs: request => moveTabs(request),
@@ -55,6 +59,11 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   );
   return true; // La respuesta es asíncrona
 });
+
+for (const name of ['onCreated', 'onUpdated']) {
+  chrome.tabGroups[name].addListener(group => trackGroup(group).catch(console.error));
+}
+chrome.runtime.onStartup.addListener(() => forgetGroupIds().catch(console.error));
 
 // Listener del atajo de teclado
 chrome.commands.onCommand.addListener(async (command, tab) => {

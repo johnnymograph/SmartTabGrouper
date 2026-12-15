@@ -5,7 +5,7 @@ Extensión de Chrome para agrupar pestañas automáticamente
 
 La opción "AI grouping" necesita un modelo de 135 MB que se ejecuta en el equipo. Hay dos formas de tenerlo:
 
-- Pulsar **Download** en el popup.
+- Pulsar **Download model** en **Settings**, dentro del tablero.
 - Usar una copia local en `STG-Extension/models/`. Si existe, la extensión la usa y no descarga nada.
 
 La carpeta `models/` no se sube a GitHub porque supera su límite de tamaño por archivo: conviene

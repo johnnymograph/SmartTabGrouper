@@ -1,4 +1,4 @@
-import { describeOrganize, openBoard, send as sendMessage } from './messages.js';
+import { describeClose, describeOrganize, describeUndo, openBoard, send as sendMessage } from './messages.js';
 import { loadSettings } from './settings.js';
 import { setupTabFinder } from './tab-finder.js';
 import { parseSite } from './text-utils.js';
@@ -28,6 +28,7 @@ async function refresh() {
 async function run(task, workingText = '') {
   actionButtons.forEach(button => { button.disabled = true; });
   hideDuplicates();
+  $('reopenBtn').hidden = true;
   showStatus(workingText);
   try {
     showStatus((await task()) || '');
@@ -74,10 +75,9 @@ $('organizeBtn').addEventListener('click', () => run(async () => {
 $('sortAlphabeticallyBtn').addEventListener('click', () => run(() => send('sortAlphabetically'), 'Sorting groups…'));
 $('collapseGroupsBtn').addEventListener('click', () => run(() => send('collapseGroups'), 'Collapsing groups…'));
 $('ungroupAllBtn').addEventListener('click', () => run(() => send('ungroupAll'), 'Ungrouping tabs…'));
-$('undoBtn').addEventListener('click', () => run(async () => {
-  const { undone } = await send('undo');
-  return undone ? 'Last change undone.' : 'Nothing to undo.';
-}, 'Undoing…'));
+const undo = () => run(async () => describeUndo(await send('undo')), 'Undoing…');
+$('undoBtn').addEventListener('click', undo);
+$('reopenBtn').addEventListener('click', undo);
 
 $('dedupTabsBtn').addEventListener('click', () => run(async () => {
   const duplicates = await send('findDuplicates');
@@ -85,8 +85,9 @@ $('dedupTabsBtn').addEventListener('click', () => run(async () => {
   showDuplicates(duplicates);
 }));
 $('confirmDuplicatesBtn').addEventListener('click', () => run(async () => {
-  const { closed } = await send('closeDuplicates', { tabIds: pendingDuplicates.map(tab => tab.id) });
-  return `${closed} duplicate ${closed === 1 ? 'tab' : 'tabs'} closed.`;
+  const result = await send('closeDuplicates', { tabIds: pendingDuplicates.map(tab => tab.id) });
+  $('reopenBtn').hidden = result.closed === 0;
+  return describeClose(result);
 }));
 $('cancelDuplicatesBtn').addEventListener('click', hideDuplicates);
 
