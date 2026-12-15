@@ -8,6 +8,7 @@ import {
   canUndo,
   undoLastChange
 } from './tab-grouper.js';
+import { downloadModel, deleteModel, getModelState, setModelState } from './semantic.js';
 import { DEFAULT_THRESHOLD, DEFAULT_MIN_TABS } from './settings.js';
 
 const actions = {
@@ -18,7 +19,11 @@ const actions = {
   findDuplicates: ({ windowId }) => findDuplicateTabs(windowId),
   closeDuplicates: ({ windowId, tabIds }) => closeDuplicateTabs(windowId, tabIds),
   canUndo: ({ windowId }) => canUndo(windowId),
-  undo: ({ windowId }) => undoLastChange(windowId)
+  undo: ({ windowId }) => undoLastChange(windowId),
+  getModelState: () => getModelState(),
+  downloadModel: () => downloadModel(),
+  deleteModel: () => deleteModel(),
+  modelState: request => setModelState(request)
 };
 
 // Las acciones van de una en una para que no se pisen entre sí
@@ -30,6 +35,7 @@ function enqueue(task) {
 }
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  if (request.target === 'offscreen') return false;
   const action = actions[request.action];
   if (!action) return false;
   enqueue(() => action(request)).then(
@@ -48,12 +54,14 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
   try {
     const windowId = tab?.windowId ?? (await chrome.windows.getLastFocused()).id;
     const saved = await chrome.storage.sync.get(['savedThreshold', 'savedMinTabs', 'savedCustomGroups']);
+    const { useModel = false } = await chrome.storage.local.get('useModel');
     await enqueue(() => groupTabsSemantically({
       windowId,
       includeGrouped: false,
       threshold: saved.savedThreshold ?? DEFAULT_THRESHOLD,
       minTabs: saved.savedMinTabs ?? DEFAULT_MIN_TABS,
-      customGroups: saved.savedCustomGroups ?? ''
+      customGroups: saved.savedCustomGroups ?? '',
+      useModel
     }));
   } catch (e) {
     console.error('Error al organizar con el atajo:', e);

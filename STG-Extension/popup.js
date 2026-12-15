@@ -1,4 +1,5 @@
 import { DEFAULT_THRESHOLD, DEFAULT_MIN_TABS } from './settings.js';
+import { setupTabFinder } from './tab-finder.js';
 
 const $ = id => document.getElementById(id);
 const thresholdRange = $('thresholdRange');
@@ -89,6 +90,50 @@ for (const input of [thresholdRange, minTabsRange, customGroupsInput]) {
   });
 }
 
+// ---------- Modelo ----------
+
+// La casilla solo se puede marcar cuando el modelo está disponible
+async function refreshModel() {
+  const { status, progress } = await send('getModelState');
+  const { useModel = false, modelReady = false } = await chrome.storage.local.get(['useModel', 'modelReady']);
+  const ready = status === 'ready' || status === 'local';
+  $('useModel').checked = ready && useModel;
+  $('useModel').disabled = !ready;
+  $('downloadModelBtn').hidden = ready || status === 'downloading';
+  // Con la carpeta models/, la copia descargada antes sobra y se puede borrar
+  $('deleteModelBtn').hidden = !modelReady;
+  $('deleteModelBtn').textContent = status === 'local' ? 'Delete old download' : 'Delete';
+  $('modelStatus').textContent = {
+    local: 'Included. Runs on your device.',
+    ready: 'Downloaded. Runs on your device.',
+    downloading: `Downloading… ${progress ?? 0}%`,
+    error: 'Download failed. Check your connection.',
+    none: 'Groups by meaning, across languages.'
+  }[status];
+}
+
+$('useModel').addEventListener('change', event => {
+  chrome.storage.local.set({ useModel: event.target.checked });
+});
+$('downloadModelBtn').addEventListener('click', async () => {
+  try {
+    await chrome.storage.local.set({ useModel: true });
+    await send('downloadModel');
+    await refreshModel();
+  } catch (e) {
+    console.error(e);
+    showStatus('The download could not start.', true);
+  }
+});
+$('deleteModelBtn').addEventListener('click', () => run(async () => {
+  await send('deleteModel');
+  await refreshModel();
+  return 'Downloaded AI model deleted.';
+}));
+chrome.storage.onChanged.addListener(changes => {
+  if (changes.modelState || changes.modelReady) refreshModel().catch(console.error);
+});
+
 // ---------- Duplicados ----------
 
 function hideDuplicates() {
@@ -113,12 +158,15 @@ function showDuplicates(duplicates) {
 $('organizeBtn').addEventListener('click', () => run(async () => {
   await saveSettings();
   const settings = readSettings();
-  const { grouped } = await send('organizeTabs', {
+  const { grouped, modelFailed } = await send('organizeTabs', {
     includeGrouped: $('includeGrouped').checked,
     threshold: settings.savedThreshold,
     minTabs: settings.savedMinTabs,
-    customGroups: settings.savedCustomGroups
+    customGroups: settings.savedCustomGroups,
+    useModel: $('useModel').checked
   });
+  await refreshModel();
+  if (modelFailed) return `AI model unavailable: grouped ${grouped} by words only.`;
   return grouped === 0 ? 'No similar tabs to group.' : `${grouped} ${grouped === 1 ? 'tab' : 'tabs'} grouped.`;
 }));
 
@@ -145,8 +193,14 @@ $('configureShortcutBtn').addEventListener('click', () => {
   chrome.tabs.create({ url: 'chrome://extensions/shortcuts' });
 });
 
+setupTabFinder($('finderInput'), $('finderResults'), error => {
+  console.error(error);
+  showStatus('That tab is no longer available.', true);
+});
+
 const commands = await chrome.commands.getAll();
 $('shortcutDisplay').textContent =
   commands.find(command => command.name === 'organize-tabs-shortcut')?.shortcut || 'Unassigned';
 
+await refreshModel().catch(console.error);
 await refresh();

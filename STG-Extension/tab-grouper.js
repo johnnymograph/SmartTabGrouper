@@ -1,5 +1,6 @@
-import { describeTab, generateConceptTitle, matchesKeyword, normalizeText, parseCustomGroups } from './text-utils.js';
+import { describeTab, generateConceptTitle, getTitleOptions, matchesKeyword, normalizeText, parseCustomGroups } from './text-utils.js';
 import { clusterTabs } from './clustering.js';
+import { embedTexts } from './semantic.js';
 
 const NO_GROUP = -1;
 const COLORS = ['blue', 'red', 'yellow', 'green', 'pink', 'purple', 'cyan', 'orange'];
@@ -81,11 +82,35 @@ export async function undoLastChange(windowId) {
 
 // ---------- Agrupar ----------
 
+// Para cada grupo sin palabras en común, ordena sus palabras por cercanía al tema central
+async function suggestTitles(clusters) {
+  const suggestions = new Map();
+  const options = clusters
+    .filter(cluster => cluster.every(item => item.vector))
+    .map(cluster => ({ cluster, words: getTitleOptions(cluster) }))
+    .filter(({ words }) => words.length > 0);
+  if (options.length === 0) return suggestions;
+
+  const vectors = await embedTexts(options.flatMap(({ words }) => words));
+  if (!vectors) return suggestions;
+  let offset = 0;
+  for (const { cluster, words } of options) {
+    const scored = words.map(word => {
+      const vector = vectors[offset++];
+      const score = cluster.reduce(
+        (total, item) => total + vector.reduce((sum, value, i) => sum + value * item.vector[i], 0), 0);
+      return { word, score };
+    });
+    suggestions.set(cluster, scored.sort((a, b) => b.score - a.score).map(({ word }) => word));
+  }
+  return suggestions;
+}
+
 function isWebPage(tab) {
   return /^https?:/.test(tab.url || '');
 }
 
-export async function groupTabsSemantically({ windowId, includeGrouped, threshold, minTabs, customGroups }) {
+export async function groupTabsSemantically({ windowId, includeGrouped, threshold, minTabs, customGroups, useModel }) {
   const tabs = (await chrome.tabs.query({ windowId })).filter(tab => !tab.pinned);
   const existingGroups = await chrome.tabGroups.query({ windowId });
   const candidates = tabs.filter(tab => includeGrouped || tab.groupId === NO_GROUP);
@@ -120,6 +145,14 @@ export async function groupTabsSemantically({ windowId, includeGrouped, threshol
     }
   }
 
+  // Si el modelo falla, se agrupa solo por palabras y se avisa
+  let modelFailed = false;
+  if (useModel && items.length > 1) {
+    const vectors = await embedTexts(items.map(item => `${item.title.slice(0, 200)} (${item.site.host})`));
+    if (vectors) items.forEach((item, index) => { item.vector = vectors[index]; });
+    else modelFailed = true;
+  }
+
   const additions = [];
   const newClusters = [];
   for (const cluster of clusterTabs(items, threshold)) {
@@ -133,15 +166,16 @@ export async function groupTabsSemantically({ windowId, includeGrouped, threshol
 
   // Los grupos grandes eligen nombre primero
   newClusters.sort((a, b) => b.length - a.length);
+  const suggestions = await suggestTitles(newClusters);
   const usedTitles = new Set(plan.keys());
   for (const cluster of newClusters) {
-    const title = generateConceptTitle(cluster, usedTitles);
+    const title = generateConceptTitle(cluster, usedTitles, suggestions.get(cluster));
     const key = normalizeText(title);
     usedTitles.add(key);
     plan.set(key, { title, tabIds: cluster.map(item => item.tabId), groupId: groupIdByTitle.get(key) });
   }
 
-  if (plan.size === 0 && additions.length === 0) return { grouped: 0 };
+  if (plan.size === 0 && additions.length === 0) return { grouped: 0, modelFailed };
   await saveSnapshot(windowId);
 
   let grouped = 0;
@@ -166,7 +200,7 @@ export async function groupTabsSemantically({ windowId, includeGrouped, threshol
     }
   }
   if (grouped === 0 && failed > 0) throw new Error('No se pudo agrupar ninguna pestaña');
-  return { grouped };
+  return { grouped, modelFailed };
 }
 
 // ---------- Otras acciones ----------

@@ -3,6 +3,11 @@
 const SAME_HOST_SCORE = 0.3;
 const SAME_DOMAIN_SCORE = 0.15;
 const OPENER_SCORE = 0.08;
+// Con el modelo, el significado ya distingue los temas dentro de un mismo sitio
+const SEMANTIC_SAME_HOST_SCORE = 0.1;
+const SEMANTIC_SAME_DOMAIN_SCORE = 0.05;
+// Ajusta la escala del modelo para que el slider signifique lo mismo en ambos modos
+const SEMANTIC_OFFSET = 0.06;
 
 // Las palabras que aparecen en muchas pestañas pesan menos
 function computeIdf(items) {
@@ -31,10 +36,21 @@ function textSimilarity(a, b, idf, sameDomain) {
   return dot === 0 ? 0 : dot / Math.sqrt(normA * normB);
 }
 
+// Los vectores llegan normalizados: su producto es la similitud coseno
+function semanticSimilarity(a, b) {
+  let dot = 0;
+  for (let i = 0; i < a.length; i++) dot += a[i] * b[i];
+  return dot - SEMANTIC_OFFSET;
+}
+
 export function tabSimilarity(a, b, idf) {
   const sameDomain = a.site.domain !== '' && a.site.domain === b.site.domain;
-  const text = textSimilarity(a, b, idf, sameDomain);
-  const site = !sameDomain ? 0 : a.site.host === b.site.host ? SAME_HOST_SCORE : SAME_DOMAIN_SCORE;
+  const semantic = Boolean(a.vector && b.vector);
+  const words = textSimilarity(a, b, idf, sameDomain);
+  const text = semantic ? Math.max(words, semanticSimilarity(a.vector, b.vector)) : words;
+  const sameHostScore = semantic ? SEMANTIC_SAME_HOST_SCORE : SAME_HOST_SCORE;
+  const sameDomainScore = semantic ? SEMANTIC_SAME_DOMAIN_SCORE : SAME_DOMAIN_SCORE;
+  const site = !sameDomain ? 0 : a.site.host === b.site.host ? sameHostScore : sameDomainScore;
   const opener = a.openerTabId === b.tabId || b.openerTabId === a.tabId ? OPENER_SCORE : 0;
   return 1 - (1 - text) * (1 - site) * (1 - opener);
 }

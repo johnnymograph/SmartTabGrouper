@@ -175,9 +175,11 @@ function siteTitle(tabs) {
   return sameHost && /^[a-z]{4,}$/.test(site.subdomain) ? `${label} ${capitalize(site.subdomain)}` : label;
 }
 
-// Nombre del grupo: la palabra que más pestañas comparten o, si no la hay, el sitio
-export function generateConceptTitle(tabs, usedTitles = new Set()) {
-  const sameDomain = tabs.every(tab => tab.site.domain === tabs[0].site.domain);
+const isSameDomain = tabs => tabs.every(tab => tab.site.domain === tabs[0].site.domain);
+
+// Palabras que comparte al menos la mitad del grupo, de más a menos representativa
+function findSharedWords(tabs) {
+  const sameDomain = isSameDomain(tabs);
   const stats = new Map();
   for (const tab of tabs) {
     let position = 0;
@@ -192,16 +194,36 @@ export function generateConceptTitle(tabs, usedTitles = new Set()) {
     }
   }
 
-  const shared = [...stats.values()]
+  return [...stats.values()]
     .filter(entry => entry.count >= 2 && entry.count >= tabs.length / 2)
     // En los empates gana la palabra que aparece antes en los títulos
     .sort((a, b) => b.weight - a.weight || a.position / a.count - b.position / b.count || (a.key < b.key ? -1 : 1));
+}
+
+// Palabras de los títulos entre las que el modelo puede elegir un nombre.
+// Vacío si el grupo ya tiene un nombre claro.
+export function getTitleOptions(tabs) {
+  if (isSameDomain(tabs) || findSharedWords(tabs).length > 0) return [];
+  const words = new Map();
+  for (const tab of tabs) {
+    for (const [key, { weight, word, isSite }] of tab.tokens) {
+      if (weight === 1 && !isSite && !words.has(key)) words.set(key, capitalize(word));
+    }
+  }
+  return [...words.values()];
+}
+
+// Nombre del grupo: la palabra que más pestañas comparten, el sitio o la sugerencia del modelo
+export function generateConceptTitle(tabs, usedTitles = new Set(), suggestions = []) {
+  const sameDomain = isSameDomain(tabs);
+  const shared = findSharedWords(tabs);
   const words = shared.map(entry => capitalize(entry.word));
 
   // En un mismo sitio, la palabra solo describe el grupo si la tienen todas las pestañas
   const siteFirst = sameDomain && shared[0]?.count !== tabs.length;
   const candidates = siteFirst ? [siteTitle(tabs), ...words] : [...words];
   if (sameDomain && !siteFirst) candidates.push(siteTitle(tabs));
+  candidates.push(...suggestions);
 
   const firstTitle = tabs[0].title.split(/\s+[-|–—:]\s+/)[0].trim();
   if (firstTitle) candidates.push(firstTitle.length > 18 ? firstTitle.slice(0, 16) + '...' : firstTitle);
