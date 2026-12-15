@@ -222,6 +222,14 @@ export async function groupTabsSemantically({
     }
   }
   if (grouped === 0 && failed > 0) throw new Error('No se pudo agrupar ninguna pestaña');
+
+  try {
+    // El grupo de la pestaña activa queda abierto: al colapsarlo, Chrome saltaría a otra pestaña
+    const [activeTab] = await chrome.tabs.query({ windowId, active: true });
+    await collapseAllGroups(windowId, activeTab?.groupId);
+  } catch (e) {
+    console.error('Error al colapsar los grupos:', e); // Las pestañas ya están agrupadas
+  }
   return { grouped, modelFailed };
 }
 
@@ -243,8 +251,9 @@ export async function sortGroupsAlphabetically(windowId) {
   if (ungrouped.length > 0) await chrome.tabs.move(ungrouped, { index: -1 });
 }
 
-export async function collapseAllGroups(windowId) {
+export async function collapseAllGroups(windowId, exceptGroupId) {
   for (const group of await chrome.tabGroups.query({ windowId })) {
+    if (group.id === exceptGroupId) continue;
     await chrome.tabGroups.update(group.id, { collapsed: true });
   }
 }

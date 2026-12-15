@@ -111,7 +111,7 @@ async function refreshModel() {
   $('modelStatus').textContent = {
     local: 'Included. Runs on your device.',
     ready: 'Downloaded. Runs on your device.',
-    downloading: `Downloading… ${progress ?? 0}%`,
+    downloading: `Downloading… ${progress ?? 0}%. This can take a few minutes. You can close this popup, but keep Chrome open.`,
     error: 'Download failed. Check your connection.',
     none: 'Groups by meaning, across languages.'
   }[status];

@@ -17,7 +17,7 @@ export function setupTabFinder(input, list, onError) {
     render();
   });
 
-  function createRow(tab) {
+  function createRow(tab, group) {
     const row = document.createElement('li');
 
     const open = document.createElement('button');
@@ -31,6 +31,14 @@ export function setupTabFinder(input, list, onError) {
     const title = document.createElement('span');
     title.textContent = tab.title || tab.url;
     open.append(icon, title);
+    if (group) {
+      const label = document.createElement('span');
+      label.className = 'finder-group';
+      label.dataset.color = group.color;
+      label.textContent = group.title || 'Unnamed group';
+      label.title = `Group: ${label.textContent}`;
+      open.append(label);
+    }
     open.addEventListener('click', guard(() => goTo(tab)));
 
     const muted = Boolean(tab.mutedInfo?.muted);
@@ -56,17 +64,18 @@ export function setupTabFinder(input, list, onError) {
       list.replaceChildren();
       return;
     }
-    const tabs = await chrome.tabs.query({});
+    const [tabs, groups] = await Promise.all([chrome.tabs.query({}), chrome.tabGroups.query({})]);
     if (search !== latestSearch) return; // Ya hay una búsqueda más reciente
 
     const results = tabs.filter(tab => {
       const text = normalizeText(`${tab.title || ''} ${tab.url || ''}`);
       return terms.every(term => text.includes(term));
     });
+    const groupById = new Map(groups.map(group => [group.id, group]));
     // Primero las que suenan
     results.sort((a, b) => Number(Boolean(b.audible)) - Number(Boolean(a.audible)));
     if (results.length > 0) {
-      list.replaceChildren(...results.slice(0, MAX_RESULTS).map(createRow));
+      list.replaceChildren(...results.slice(0, MAX_RESULTS).map(tab => createRow(tab, groupById.get(tab.groupId))));
     } else {
       const empty = document.createElement('li');
       empty.className = 'finder-empty';
