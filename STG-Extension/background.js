@@ -4,15 +4,19 @@ import {
   collapseAllGroups,
   ungroupAllTabs,
   findDuplicateTabs,
-  closeDuplicateTabs,
-  canUndo,
-  undoLastChange
+  closeDuplicateTabs
 } from './tab-grouper.js';
+import { moveTabs, renameGroup } from './tab-mover.js';
+import { canUndo, undoLastChange } from './undo.js';
 import { downloadModel, deleteModel, getModelState, setModelState } from './semantic.js';
-import { DEFAULT_THRESHOLD, DEFAULT_MIN_TABS } from './settings.js';
+import { loadSettings } from './settings.js';
+
+async function organizeTabs({ windowId, includeGrouped = false }) {
+  return groupTabsSemantically({ windowId, includeGrouped, ...await loadSettings() });
+}
 
 const actions = {
-  organizeTabs: request => groupTabsSemantically(request),
+  organizeTabs,
   sortAlphabetically: ({ windowId }) => sortGroupsAlphabetically(windowId),
   collapseGroups: ({ windowId }) => collapseAllGroups(windowId),
   ungroupAll: ({ windowId }) => ungroupAllTabs(windowId),
@@ -20,6 +24,8 @@ const actions = {
   closeDuplicates: ({ windowId, tabIds }) => closeDuplicateTabs(windowId, tabIds),
   canUndo: ({ windowId }) => canUndo(windowId),
   undo: ({ windowId }) => undoLastChange(windowId),
+  moveTabs: request => moveTabs(request),
+  renameGroup: request => renameGroup(request),
   getModelState: () => getModelState(),
   downloadModel: () => downloadModel(),
   deleteModel: () => deleteModel(),
@@ -53,19 +59,7 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
   if (command !== 'organize-tabs-shortcut') return;
   try {
     const windowId = tab?.windowId ?? (await chrome.windows.getLastFocused()).id;
-    const saved = await chrome.storage.sync.get([
-      'savedThreshold', 'savedMinTabs', 'savedCustomGroups', 'savedIgnoredWords'
-    ]);
-    const { useModel = false } = await chrome.storage.local.get('useModel');
-    await enqueue(() => groupTabsSemantically({
-      windowId,
-      includeGrouped: false,
-      threshold: saved.savedThreshold ?? DEFAULT_THRESHOLD,
-      minTabs: saved.savedMinTabs ?? DEFAULT_MIN_TABS,
-      customGroups: saved.savedCustomGroups ?? '',
-      ignoredWords: saved.savedIgnoredWords ?? '',
-      useModel
-    }));
+    await enqueue(() => organizeTabs({ windowId }));
   } catch (e) {
     console.error('Error al organizar con el atajo:', e);
   }

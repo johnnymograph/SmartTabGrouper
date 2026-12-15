@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Tab board</title>
+  <link rel="icon" href="icons/icon-48.png">
+  <link rel="stylesheet" href="board.css">
+</head>
+<body>
+  <header>
+    <h1>Tab board</h1>
+    <nav>
+      <a href="#tabs">Tabs</a>
+      <a href="#settings">Settings</a>
+    </nav>
+    <div id="boardTools">
+    <input type="search" id="search" placeholder="Search by title, URL or group…" aria-label="Search tabs" autofocus>
+    <span id="summary" role="status"></span>
+    <button id="undoBtn" disabled>Undo</button>
+    <button id="organizeBtn" class="primary">Organize tabs</button>
+    </div>
+  </header>
+
+  <p id="message" role="alert" hidden></p>
+  <main id="board"></main>
+
+  <main id="settings" hidden>
+    <section>
+      <h2>Rules</h2>
+      <p>Decide what happens with a site or word when you organize. Site rules win over word rules, and rules win over everything else.</p>
+      <ul id="rulesList"></ul>
+      <p id="rulesEmpty" class="hint">No rules yet. For example: never group web.whatsapp.com.</p>
+      <div class="setting-actions">
+        <button id="addRuleBtn">Add rule</button>
+        <span id="rulesStatus" class="hint" role="status"></span>
+      </div>
+      <datalist id="groupNames"></datalist>
+    </section>
+
+    <section>
+      <h2>Grouping</h2>
+      <label for="thresholdRange">How similar tabs must be</label>
+      <div class="scale">
+        <span>More groups</span>
+        <input type="range" id="thresholdRange" min="0.10" max="0.50" step="0.02">
+        <span>Only very similar</span>
+      </div>
+      <label for="minTabsSelect">Minimum tabs to create a group</label>
+      <select id="minTabsSelect">
+        <option>2</option>
+        <option>3</option>
+        <option>4</option>
+      </select>
+      <p id="groupingStatus" class="hint" role="status"></p>
+    </section>
+
+    <section>
+      <h2>AI grouping</h2>
+      <label class="check"><input type="checkbox" id="useModel" disabled> Group tabs by meaning</label>
+      <p id="modelStatus" class="hint" role="status"></p>
+      <button id="downloadModelBtn" hidden>Download model (135 MB)</button>
+      <button id="deleteModelBtn" hidden>Delete model</button>
+    </section>
+
+    <section>
+      <h2>Keyboard shortcut</h2>
+      <p>Organize tabs: <kbd id="shortcutDisplay"></kbd></p>
+      <button id="configureShortcutBtn">Change shortcut</button>
+    </section>
+  </main>
+
+  <div id="toast" role="status" hidden>
+    <span id="toastText"></span>
+    <button id="toastAction" hidden></button>
+    <button id="toastClose" aria-label="Dismiss">✕</button>
+  </div>
+
+  <div id="selectionBar" hidden>
+    <strong id="selectionCount"></strong>
+    <button id="moveBtn">Move to group…</button>
+    <button id="ungroupBtn">Remove from group</button>
+    <button id="clearBtn">Clear selection</button>
+  </div>
+
+  <div id="menu" role="menu" popover></div>
+
+  <dialog id="nameDialog">
+    <form method="dialog">
+      <label for="nameInput" id="nameLabel"></label>
+      <input type="text" id="nameInput" maxlength="60" autocomplete="off" list="nameOptions">
+      <datalist id="nameOptions"></datalist>
+      <div class="dialog-actions">
+        <button type="button" id="nameCancel">Cancel</button>
+        <button type="submit" class="primary" id="nameSubmit"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="board.js"></script>
+</body>
+</html>

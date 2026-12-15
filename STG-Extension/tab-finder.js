@@ -1,9 +1,11 @@
-import { normalizeText } from './text-utils.js';
+import { send } from './messages.js';
+import { NO_GROUP } from './settings.js';
+import { compareGroups, groupName, normalizeText } from './text-utils.js';
 
 const MAX_RESULTS = 50;
 
 // Buscador de pestañas abiertas en todas las ventanas, por título o URL
-export function setupTabFinder(input, list, onError) {
+export function setupTabFinder(input, list, { onError, onChange }) {
   let latestSearch = 0;
 
   async function goTo(tab) {
@@ -17,7 +19,31 @@ export function setupTabFinder(input, list, onError) {
     render();
   });
 
-  function createRow(tab, group) {
+  // Etiqueta con el grupo de la pestaña, que también sirve para cambiarla a otro
+  function createGroupPicker(tab, groups) {
+    const picker = document.createElement('select');
+    picker.className = 'finder-group';
+    picker.add(new Option('No group', NO_GROUP));
+    for (const group of groups) {
+      const name = groupName(group);
+      picker.add(new Option(group.windowId === tab.windowId ? name : `${name} (other window)`, group.id));
+    }
+    picker.value = tab.groupId;
+    const current = groups.find(group => group.id === tab.groupId);
+    if (current) picker.dataset.color = current.color;
+    picker.title = current ? `Group: ${groupName(current)}. Click to change it.` : 'Add to a group';
+    picker.setAttribute('aria-label', picker.title);
+    picker.addEventListener('change', guard(async () => {
+      const groupId = Number(picker.value);
+      const target = groups.find(group => group.id === groupId);
+      await send('moveTabs', { tabIds: [tab.id], groupId, windowId: target?.windowId ?? tab.windowId });
+      await render();
+      await onChange();
+    }));
+    return picker;
+  }
+
+  function createRow(tab, groups) {
     const row = document.createElement('li');
 
     const open = document.createElement('button');
@@ -31,14 +57,6 @@ export function setupTabFinder(input, list, onError) {
     const title = document.createElement('span');
     title.textContent = tab.title || tab.url;
     open.append(icon, title);
-    if (group) {
-      const label = document.createElement('span');
-      label.className = 'finder-group';
-      label.dataset.color = group.color;
-      label.textContent = group.title || 'Unnamed group';
-      label.title = `Group: ${label.textContent}`;
-      open.append(label);
-    }
     open.addEventListener('click', guard(() => goTo(tab)));
 
     const muted = Boolean(tab.mutedInfo?.muted);
@@ -52,7 +70,9 @@ export function setupTabFinder(input, list, onError) {
       await render();
     }));
 
-    row.append(open, mute);
+    row.append(open);
+    if (!tab.pinned) row.append(createGroupPicker(tab, groups));
+    row.append(mute);
     return row;
   }
 
@@ -71,11 +91,11 @@ export function setupTabFinder(input, list, onError) {
       const text = normalizeText(`${tab.title || ''} ${tab.url || ''}`);
       return terms.every(term => text.includes(term));
     });
-    const groupById = new Map(groups.map(group => [group.id, group]));
+    groups.sort(compareGroups);
     // Primero las que suenan
     results.sort((a, b) => Number(Boolean(b.audible)) - Number(Boolean(a.audible)));
     if (results.length > 0) {
-      list.replaceChildren(...results.slice(0, MAX_RESULTS).map(tab => createRow(tab, groupById.get(tab.groupId))));
+      list.replaceChildren(...results.slice(0, MAX_RESULTS).map(tab => createRow(tab, groups)));
     } else {
       const empty = document.createElement('li');
       empty.className = 'finder-empty';

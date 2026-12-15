@@ -105,19 +105,18 @@
     .finder-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; text-align: left; }
     .finder-open img { width: 14px; height: 14px; flex: none; }
     .finder-open span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .finder .finder-open .finder-group { flex: none; max-width: 90px; margin-left: auto; padding: 1px 6px; border-radius: 4px; font-size: 10px; font-weight: 600; color: #fff; background: #5f6368; }
-    .finder .finder-open .finder-group[data-color="blue"] { background: #1a73e8; }
-    .finder .finder-open .finder-group[data-color="red"] { background: #d93025; }
-    .finder .finder-open .finder-group[data-color="yellow"] { background: #fdd663; color: #3c2f00; }
-    .finder .finder-open .finder-group[data-color="green"] { background: #188038; }
-    .finder .finder-open .finder-group[data-color="pink"] { background: #d01884; }
-    .finder .finder-open .finder-group[data-color="purple"] { background: #9334e6; }
-    .finder .finder-open .finder-group[data-color="cyan"] { background: #007b83; }
-    .finder .finder-open .finder-group[data-color="orange"] { background: #fcad70; color: #3c2000; }
+    .finder .finder-group { flex: none; width: 82px; padding: 1px 4px; border: 1px solid transparent; cursor: pointer; border-radius: 4px; font-size: 10px; font-weight: 600; color: #475569; background: #e2e8f0; text-overflow: ellipsis; }
+    .finder .finder-group[data-color] { color: #fff; background-color: #5f6368; }
+    .finder .finder-group option { color: #1e293b; background: #fff; font-weight: 400; }
+    .finder .finder-group[data-color="blue"] { background: #1a73e8; }
+    .finder .finder-group[data-color="red"] { background: #d93025; }
+    .finder .finder-group[data-color="yellow"] { background: #fdd663; color: #3c2f00; }
+    .finder .finder-group[data-color="green"] { background: #188038; }
+    .finder .finder-group[data-color="pink"] { background: #d01884; }
+    .finder .finder-group[data-color="purple"] { background: #9334e6; }
+    .finder .finder-group[data-color="cyan"] { background: #007b83; }
+    .finder .finder-group[data-color="orange"] { background: #fcad70; color: #3c2000; }
     .finder-empty { padding: 7px; font-size: 11px; color: #64748b; }
-
-    .model-info { display: flex; justify-content: space-between; gap: 8px; margin: -4px 0 10px; font-size: 11px; color: #64748b; }
-    .model-info .btn-link { flex: none; }
 
     .stats-bar {
       display: flex;
@@ -138,64 +137,20 @@
       font-weight: 600;
     }
 
-    details {
-      background: #f8fafc;
-      border: 1px solid #e2e8f0;
-      border-radius: 8px;
-      padding: 8px 10px;
-      font-size: 12px;
-    }
-    summary {
-      font-weight: 500;
-      color: #475569;
-      cursor: pointer;
-      user-select: none;
-      outline: none;
-    }
-    summary:hover { color: #1e293b; }
-
-    .settings-body {
-      margin-top: 10px;
-      padding-top: 8px;
-      border-top: 1px solid #e2e8f0;
-    }
-
-    .option { margin-bottom: 8px; display: flex; align-items: center; gap: 8px; cursor: pointer; color: #475569; }
-    .slider-container, .input-container { margin-bottom: 10px; }
-    .slider-container label { display: flex; justify-content: space-between; margin-bottom: 3px; font-weight: 500; color: #475569; }
-    
-    input[type="range"] { width: 100%; cursor: pointer; accent-color: #2563eb; }
-    textarea { display: block; resize: vertical; }
-    textarea, input[type="search"] { font-family: inherit; width: 100%; padding: 6px; box-sizing: border-box; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 11px; outline: none; }
-    textarea:focus, input[type="search"]:focus { border-color: #2563eb; }
-
-    .shortcut-box {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin-top: 10px;
-      padding-top: 8px;
-      border-top: 1px solid #e2e8f0;
-      font-size: 11px;
-      color: #475569;
-    }
-    .shortcut-tag {
-      background: #e2e8f0;
-      padding: 2px 6px;
-      border-radius: 4px;
-      font-family: monospace;
-      font-weight: 600;
-      color: #1e293b;
-    }
+    .option { margin-bottom: 10px; display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 12px; color: #475569; }
+    input[type="search"] { font-family: inherit; width: 100%; padding: 6px; box-sizing: border-box; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 11px; outline: none; }
+    input[type="search"]:focus { border-color: #2563eb; }
+    .links { display: flex; justify-content: flex-end; gap: 12px; }
+    .links #siteRuleBtn { margin-right: auto; }
     .btn-link {
       background: none;
       border: none;
       color: #2563eb;
       cursor: pointer;
-      font-size: 11px;
-      text-decoration: underline;
-      padding: 0;
+      font-size: 12px;
+      padding: 2px 0;
     }
+    .btn-link:hover { text-decoration: underline; }
 
     .ram-tip {
       margin-top: 10px;
@@ -223,6 +178,9 @@
   </div>
 
   <button id="organizeBtn" data-action class="btn-primary">Organize Tabs</button>
+  <label class="option">
+    <input type="checkbox" id="includeGrouped"> Include already grouped tabs
+  </label>
 
   <div class="toolbar">
     <button id="sortAlphabeticallyBtn" data-action class="btn-icon" title="Sort groups A-Z">🔤 Sort</button>
@@ -230,6 +188,7 @@
     <button id="dedupTabsBtn" data-action class="btn-icon" title="Close duplicate tabs in current window">🧹 Dedup</button>
     <button id="ungroupAllBtn" data-action class="btn-icon btn-danger" title="Ungroup all tabs">🔓 Ungroup</button>
     <button id="undoBtn" data-action class="btn-icon" title="Undo the last organize, sort or ungroup" disabled>↩️ Undo</button>
+    <button id="boardBtn" class="btn-icon" title="See all your tabs on a full page and drag them between groups">🗂️ Board</button>
   </div>
 
   <div id="statusMessage" class="status" role="status"></div>
@@ -251,54 +210,10 @@
     <span><strong id="groupsCount">0</strong> groups</span>
   </div>
 
-  <details>
-    <summary>⚙️ Advanced settings</summary>
-    <div class="settings-body">
-      <label class="option">
-        <input type="checkbox" id="includeGrouped"> Include already grouped tabs
-      </label>
-
-      <label class="option">
-        <input type="checkbox" id="useModel" disabled> AI grouping
-      </label>
-      <div class="model-info">
-        <span id="modelStatus" role="status"></span>
-        <button id="downloadModelBtn" class="btn-link" hidden>Download (135 MB)</button>
-        <button id="deleteModelBtn" data-action class="btn-link" hidden>Delete</button>
-      </div>
-
-      <div class="slider-container">
-        <label for="thresholdRange">
-          <span>Sensitivity:</span>
-          <span id="thresholdLabel" style="font-weight: 600; color: #2563eb;">Balanced</span>
-        </label>
-        <input type="range" id="thresholdRange" min="0.10" max="0.50" step="0.02" value="0.24">
-      </div>
-
-      <div class="slider-container">
-        <label for="minTabsRange">
-          <span>Min. tabs per group:</span>
-          <span id="minTabsVal" style="font-weight: 600; color: #2563eb;">2</span>
-        </label>
-        <input type="range" id="minTabsRange" min="2" max="4" step="1" value="2">
-      </div>
-
-      <div class="input-container">
-        <label for="customGroupsInput" style="display:block; margin-bottom:3px; font-weight:500;">Forced groups:</label>
-        <textarea id="customGroupsInput" rows="3" placeholder="blender, minimalism&#10;AI: chatgpt, claude, gemini" title="Separate words with commas to get one group each. To put several words in one group, write Name: word, word on its own line."></textarea>
-      </div>
-
-      <div class="input-container">
-        <label for="ignoredWordsInput" style="display:block; margin-bottom:3px; font-weight:500;">Never group by:</label>
-        <textarea id="ignoredWordsInput" rows="2" placeholder="youtube, google" title="Sites or words that are too generic. Their tabs can still be grouped by topic."></textarea>
-      </div>
-
-      <div class="shortcut-box">
-        <span>Shortcut: <span id="shortcutDisplay" class="shortcut-tag">Unassigned</span></span>
-        <button id="configureShortcutBtn" class="btn-link">Change / Disable</button>
-      </div>
-    </div>
-  </details>
+  <div class="links">
+    <button id="siteRuleBtn" class="btn-link" hidden>+ Rule for this site</button>
+    <button id="settingsBtn" class="btn-link">⚙️ Settings</button>
+  </div>
 
   <div class="ram-tip" title="Open Chrome's native Task Manager to check RAM usage per tab">
     💡 RAM usage: press <kbd>Shift</kbd> + <kbd>Esc</kbd>

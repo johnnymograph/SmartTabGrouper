@@ -22,6 +22,13 @@ export function normalizeText(text) {
   return String(text || '').normalize('NFD').replace(/\p{M}/gu, '').normalize('NFC').toLowerCase();
 }
 
+export const groupName = group => group.title || 'Unnamed group';
+
+// Orden alfabético de grupos, con los números por su valor: "Grupo 2" antes que "Grupo 10"
+export function compareGroups(a, b) {
+  return groupName(a).localeCompare(groupName(b), undefined, { sensitivity: 'accent', numeric: true });
+}
+
 // Une singular y plural sencillos: "recetas" -> "receta", "hooks" -> "hook"
 function stem(word) {
   return word.length > 3 && /[^sui]s$/.test(word) ? word.slice(0, -1) : word;

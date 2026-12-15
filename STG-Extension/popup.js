@@ -1,11 +1,9 @@
-import { DEFAULT_THRESHOLD, DEFAULT_MIN_TABS } from './settings.js';
+import { describeOrganize, openBoard, send as sendMessage } from './messages.js';
+import { loadSettings } from './settings.js';
 import { setupTabFinder } from './tab-finder.js';
+import { parseSite } from './text-utils.js';
 
 const $ = id => document.getElementById(id);
-const thresholdRange = $('thresholdRange');
-const minTabsRange = $('minTabsRange');
-const customGroupsInput = $('customGroupsInput');
-const ignoredWordsInput = $('ignoredWordsInput');
 const actionButtons = [...document.querySelectorAll('[data-action]')];
 
 const windowId = (await chrome.windows.getCurrent()).id;
@@ -16,11 +14,7 @@ function showStatus(text, isError = false) {
   $('statusMessage').classList.toggle('error', isError);
 }
 
-async function send(action, data = {}) {
-  const response = await chrome.runtime.sendMessage({ action, windowId, ...data });
-  if (!response?.ok) throw new Error(response?.error || 'No response');
-  return response.result;
-}
+const send = (action, data = {}) => sendMessage(action, { windowId, ...data });
 
 async function refresh() {
   const tabs = await chrome.tabs.query({ windowId });
@@ -44,100 +38,6 @@ async function run(task, workingText = '') {
   actionButtons.forEach(button => { button.disabled = false; });
   await refresh().catch(console.error);
 }
-
-// ---------- Ajustes ----------
-
-function updateLabels() {
-  const value = parseFloat(thresholdRange.value);
-  $('thresholdLabel').textContent = value < 0.2 ? 'Flexible' : value <= 0.3 ? 'Balanced' : 'Strict';
-  $('minTabsVal').textContent = minTabsRange.value;
-}
-
-const readSettings = () => ({
-  savedThreshold: parseFloat(thresholdRange.value),
-  savedMinTabs: parseInt(minTabsRange.value, 10),
-  savedCustomGroups: customGroupsInput.value.trim(),
-  savedIgnoredWords: ignoredWordsInput.value.trim()
-});
-
-// Agrupa los cambios seguidos: storage.sync limita las escrituras por minuto
-let saveTimer = null;
-function saveSettings() {
-  clearTimeout(saveTimer);
-  saveTimer = null;
-  return chrome.storage.sync.set(readSettings()).catch(e => {
-    console.error(e);
-    showStatus('Settings could not be saved.', true);
-  });
-}
-function scheduleSave() {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(saveSettings, 400);
-}
-// Si el popup se cierra antes, guarda lo pendiente
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden' && saveTimer !== null) saveSettings();
-});
-
-const saved = await chrome.storage.sync.get([
-  'savedThreshold', 'savedMinTabs', 'savedCustomGroups', 'savedIgnoredWords'
-]);
-thresholdRange.value = saved.savedThreshold ?? DEFAULT_THRESHOLD;
-minTabsRange.value = saved.savedMinTabs ?? DEFAULT_MIN_TABS;
-customGroupsInput.value = saved.savedCustomGroups ?? '';
-ignoredWordsInput.value = saved.savedIgnoredWords ?? '';
-updateLabels();
-
-for (const input of [thresholdRange, minTabsRange, customGroupsInput, ignoredWordsInput]) {
-  input.addEventListener('input', () => {
-    updateLabels();
-    scheduleSave();
-  });
-}
-
-// ---------- Modelo ----------
-
-// La casilla solo se puede marcar cuando el modelo está disponible
-async function refreshModel() {
-  const { status, progress } = await send('getModelState');
-  const { useModel = false, modelReady = false } = await chrome.storage.local.get(['useModel', 'modelReady']);
-  const ready = status === 'ready' || status === 'local';
-  $('useModel').checked = ready && useModel;
-  $('useModel').disabled = !ready;
-  $('downloadModelBtn').hidden = ready || status === 'downloading';
-  // Con la carpeta models/, la copia descargada antes sobra y se puede borrar
-  $('deleteModelBtn').hidden = !modelReady;
-  $('deleteModelBtn').textContent = status === 'local' ? 'Delete old download' : 'Delete';
-  $('modelStatus').textContent = {
-    local: 'Included. Runs on your device.',
-    ready: 'Downloaded. Runs on your device.',
-    downloading: `Downloading… ${progress ?? 0}%. This can take a few minutes. You can close this popup, but keep Chrome open.`,
-    error: 'Download failed. Check your connection.',
-    none: 'Groups by meaning, across languages.'
-  }[status];
-}
-
-$('useModel').addEventListener('change', event => {
-  chrome.storage.local.set({ useModel: event.target.checked });
-});
-$('downloadModelBtn').addEventListener('click', async () => {
-  try {
-    await chrome.storage.local.set({ useModel: true });
-    await send('downloadModel');
-    await refreshModel();
-  } catch (e) {
-    console.error(e);
-    showStatus('The download could not start.', true);
-  }
-});
-$('deleteModelBtn').addEventListener('click', () => run(async () => {
-  await send('deleteModel');
-  await refreshModel();
-  return 'Downloaded AI model deleted.';
-}));
-chrome.storage.onChanged.addListener(changes => {
-  if (changes.modelState || changes.modelReady) refreshModel().catch(console.error);
-});
 
 // ---------- Duplicados ----------
 
@@ -165,26 +65,11 @@ function setOrganizing(active) {
   $('organizeBtn').textContent = active ? 'Organizing…' : 'Organize Tabs';
 }
 
-const organizingText = () => $('useModel').checked
-  ? 'Comparing your tabs with AI. This can take a few seconds.'
-  : 'Comparing your tabs.';
-
 $('organizeBtn').addEventListener('click', () => run(async () => {
   setOrganizing(true);
-  await saveSettings();
-  const settings = readSettings();
-  const { grouped, modelFailed } = await send('organizeTabs', {
-    includeGrouped: $('includeGrouped').checked,
-    threshold: settings.savedThreshold,
-    minTabs: settings.savedMinTabs,
-    customGroups: settings.savedCustomGroups,
-    ignoredWords: settings.savedIgnoredWords,
-    useModel: $('useModel').checked
-  });
-  await refreshModel();
-  if (modelFailed) return `AI model unavailable: grouped ${grouped} by words only.`;
-  return grouped === 0 ? 'No similar tabs to group.' : `${grouped} ${grouped === 1 ? 'tab' : 'tabs'} grouped.`;
-}, organizingText()).finally(() => setOrganizing(false)));
+  if ((await loadSettings()).useModel) showStatus('Comparing your tabs with AI. This can take a few seconds.');
+  return describeOrganize(await send('organizeTabs', { includeGrouped: $('includeGrouped').checked }));
+}, 'Comparing your tabs.').finally(() => setOrganizing(false)));
 
 $('sortAlphabeticallyBtn').addEventListener('click', () => run(() => send('sortAlphabetically'), 'Sorting groups…'));
 $('collapseGroupsBtn').addEventListener('click', () => run(() => send('collapseGroups'), 'Collapsing groups…'));
@@ -205,18 +90,28 @@ $('confirmDuplicatesBtn').addEventListener('click', () => run(async () => {
 }));
 $('cancelDuplicatesBtn').addEventListener('click', hideDuplicates);
 
-$('configureShortcutBtn').addEventListener('click', () => {
-  chrome.tabs.create({ url: 'chrome://extensions/shortcuts' });
+setupTabFinder($('finderInput'), $('finderResults'), {
+  onError: error => {
+    console.error(error);
+    showStatus('That tab or group is no longer available.', true);
+  },
+  onChange: refresh
 });
 
-setupTabFinder($('finderInput'), $('finderResults'), error => {
-  console.error(error);
-  showStatus('That tab is no longer available.', true);
-});
+async function openAndClose(hash) {
+  await openBoard(hash);
+  window.close();
+}
+$('boardBtn').addEventListener('click', () => openAndClose('#tabs'));
+$('settingsBtn').addEventListener('click', () => openAndClose('#settings'));
 
-const commands = await chrome.commands.getAll();
-$('shortcutDisplay').textContent =
-  commands.find(command => command.name === 'organize-tabs-shortcut')?.shortcut || 'Unassigned';
+// Solo las páginas web pueden tener una regla de sitio
+const [activeTab] = await chrome.tabs.query({ active: true, windowId });
+if (/^https?:/.test(activeTab?.url || '')) {
+  const { host } = parseSite(activeTab.url);
+  $('siteRuleBtn').hidden = false;
+  $('siteRuleBtn').title = `Choose how ${host} is grouped`;
+  $('siteRuleBtn').addEventListener('click', () => openAndClose(`#settings?site=${encodeURIComponent(host)}`));
+}
 
-await refreshModel().catch(console.error);
 await refresh();

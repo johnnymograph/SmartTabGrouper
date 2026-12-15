@@ -1,93 +1,16 @@
 import {
+  compareGroups,
   describeTab,
   generateConceptTitle,
   getTitleOptions,
   isIgnoredTitle,
-  matchesKeyword,
-  normalizeText,
-  parseCustomGroups,
-  parseIgnoredWords
+  normalizeText
 } from './text-utils.js';
 import { clusterTabs } from './clustering.js';
+import { compileRules } from './rules.js';
 import { embedTexts } from './semantic.js';
-
-const NO_GROUP = -1;
-const COLORS = ['blue', 'red', 'yellow', 'green', 'pink', 'purple', 'cyan', 'orange'];
-const undoKey = windowId => `undo-${windowId}`;
-
-// ---------- Deshacer ----------
-
-// Se guarda en storage.session porque el service worker puede apagarse en cualquier momento
-async function saveSnapshot(windowId) {
-  const tabs = await chrome.tabs.query({ windowId });
-  const groups = await chrome.tabGroups.query({ windowId });
-  await chrome.storage.session.set({
-    [undoKey(windowId)]: {
-      tabs: tabs.filter(tab => !tab.pinned).map(({ id, groupId }) => ({ id, groupId })),
-      groups: groups.map(({ id, title, color, collapsed }) => ({ id, title, color, collapsed }))
-    }
-  });
-}
-
-export async function canUndo(windowId) {
-  const key = undoKey(windowId);
-  return Boolean((await chrome.storage.session.get(key))[key]);
-}
-
-export async function undoLastChange(windowId) {
-  const key = undoKey(windowId);
-  const snapshot = (await chrome.storage.session.get(key))[key];
-  if (!snapshot) return { undone: false };
-
-  const current = new Map(
-    (await chrome.tabs.query({ windowId })).filter(tab => !tab.pinned).map(tab => [tab.id, tab])
-  );
-  // Las pestañas cerradas, fijadas o movidas a otra ventana desde entonces no se tocan
-  const saved = snapshot.tabs.filter(tab => current.has(tab.id));
-
-  const toUngroup = saved
-    .filter(tab => tab.groupId === NO_GROUP && current.get(tab.id).groupId !== NO_GROUP)
-    .map(tab => tab.id);
-  if (toUngroup.length > 0) await chrome.tabs.ungroup(toUngroup);
-
-  // Bloques en el orden original: un grupo entero o una pestaña suelta
-  const blocks = [];
-  const blockByGroup = new Map();
-  for (const tab of saved) {
-    if (tab.groupId === NO_GROUP) {
-      blocks.push({ tabIds: [tab.id] });
-    } else if (blockByGroup.has(tab.groupId)) {
-      blockByGroup.get(tab.groupId).tabIds.push(tab.id);
-    } else {
-      const block = { groupId: tab.groupId, tabIds: [tab.id] };
-      blockByGroup.set(tab.groupId, block);
-      blocks.push(block);
-    }
-  }
-
-  // Mover cada bloque al final, en orden, deja la ventana como estaba
-  for (const block of blocks) {
-    if (block.groupId === undefined) {
-      await chrome.tabs.move(block.tabIds, { index: -1 });
-      continue;
-    }
-    const exists = (await chrome.tabGroups.query({ windowId })).some(group => group.id === block.groupId);
-    const groupId = await chrome.tabs.group(
-      exists
-        ? { groupId: block.groupId, tabIds: block.tabIds }
-        : { tabIds: block.tabIds, createProperties: { windowId } }
-    );
-    await chrome.tabGroups.move(groupId, { index: -1 });
-    const original = snapshot.groups.find(group => group.id === block.groupId);
-    if (original) {
-      const { title, color, collapsed } = original;
-      await chrome.tabGroups.update(groupId, { title, color, collapsed });
-    }
-  }
-
-  await chrome.storage.session.remove(key);
-  return { undone: true };
-}
+import { GROUP_COLORS, NO_GROUP } from './settings.js';
+import { saveSnapshot } from './undo.js';
 
 // ---------- Agrupar ----------
 
@@ -119,11 +42,13 @@ function isWebPage(tab) {
   return /^https?:/.test(tab.url || '');
 }
 
-export async function groupTabsSemantically({
-  windowId, includeGrouped, threshold, minTabs, customGroups, ignoredWords, useModel
-}) {
-  const ignored = parseIgnoredWords(ignoredWords);
-  const tabs = (await chrome.tabs.query({ windowId })).filter(tab => !tab.pinned);
+export async function groupTabsSemantically({ windowId, includeGrouped, threshold, minTabs, rules, useModel }) {
+  const { resolve, ignoredTitles } = compileRules(rules);
+  const ownPages = chrome.runtime.getURL('');
+  // `rule` y `ignored` salen de las reglas del usuario para cada pestaña
+  const tabs = (await chrome.tabs.query({ windowId }))
+    .filter(tab => !tab.pinned && !tab.url?.startsWith(ownPages))
+    .map(tab => ({ ...tab, ...resolve(tab) }));
   const existingGroups = await chrome.tabGroups.query({ windowId });
   const candidates = tabs.filter(tab => includeGrouped || tab.groupId === NO_GROUP);
 
@@ -134,31 +59,34 @@ export async function groupTabsSemantically({
     if (key && !groupIdByTitle.has(key)) groupIdByTitle.set(key, group.id);
   }
 
+  // Primero las reglas: se cumplen aunque solo haya una pestaña
   const plan = new Map(); // título normalizado -> { title, tabIds, groupId }
-  const assigned = new Set();
-
-  for (const { title, keywords } of parseCustomGroups(customGroups)) {
-    const matched = candidates.filter(
-      tab => !assigned.has(tab.id) && keywords.some(keyword => matchesKeyword(tab, keyword))
-    );
+  for (const tab of candidates) {
+    if (tab.rule?.action !== 'group') continue;
+    const title = tab.rule.group.trim();
     const key = normalizeText(title);
-    const groupId = groupIdByTitle.get(key);
-    // Si no llega al mínimo, sus pestañas siguen disponibles para el agrupamiento automático
-    if (matched.length === 0 || (matched.length < minTabs && groupId === undefined)) continue;
-    matched.forEach(tab => assigned.add(tab.id));
-    plan.set(key, { title, tabIds: matched.map(tab => tab.id), groupId });
+    if (!plan.has(key)) plan.set(key, { title, tabIds: [], groupId: groupIdByTitle.get(key) });
+    const entry = plan.get(key);
+    if (entry.groupId === undefined || entry.groupId !== tab.groupId) entry.tabIds.push(tab.id);
   }
+  const ruleTitles = new Set(plan.keys());
+  for (const [key, { tabIds }] of plan) if (tabIds.length === 0) plan.delete(key);
+  const toUngroup = candidates
+    .filter(tab => tab.rule?.action === 'never' && tab.groupId !== NO_GROUP)
+    .map(tab => tab.id);
 
-  const items = candidates.filter(tab => !assigned.has(tab.id) && isWebPage(tab))
-    .map(tab => describeTab(tab, ignored));
+  // El resto se agrupa por similitud
+  const items = candidates
+    .filter(tab => !tab.rule && isWebPage(tab))
+    .map(tab => describeTab(tab, tab.ignored));
   if (!includeGrouped) {
     // Los grupos actuales participan para recibir las pestañas parecidas, salvo los de nombre ignorado
     const closedGroups = new Set(
-      existingGroups.filter(group => isIgnoredTitle(group.title, ignored)).map(group => group.id)
+      existingGroups.filter(group => isIgnoredTitle(group.title, ignoredTitles)).map(group => group.id)
     );
     for (const tab of tabs) {
       if (tab.groupId === NO_GROUP || closedGroups.has(tab.groupId) || !isWebPage(tab)) continue;
-      items.push({ ...describeTab(tab, ignored), groupId: tab.groupId });
+      items.push({ ...describeTab(tab, tab.ignored), groupId: tab.groupId });
     }
   }
 
@@ -189,16 +117,17 @@ export async function groupTabsSemantically({
   // Los grupos grandes eligen nombre primero
   newClusters.sort((a, b) => b.length - a.length);
   const suggestions = await suggestTitles(newClusters);
-  const usedTitles = new Set(plan.keys());
+  const usedTitles = new Set(ruleTitles);
   for (const cluster of newClusters) {
-    const title = generateConceptTitle(cluster, usedTitles, suggestions.get(cluster), ignored);
+    const title = generateConceptTitle(cluster, usedTitles, suggestions.get(cluster), ignoredTitles);
     const key = normalizeText(title);
     usedTitles.add(key);
     plan.set(key, { title, tabIds: cluster.map(item => item.tabId), groupId: groupIdByTitle.get(key) });
   }
 
-  if (plan.size === 0 && additions.length === 0) return { grouped: 0, modelFailed };
+  if (plan.size === 0 && additions.length === 0 && toUngroup.length === 0) return { grouped: 0, ungrouped: 0, modelFailed };
   await saveSnapshot(windowId);
+  if (toUngroup.length > 0) await chrome.tabs.ungroup(toUngroup);
 
   let grouped = 0;
   let failed = 0;
@@ -212,7 +141,7 @@ export async function groupTabsSemantically({
         await chrome.tabs.group({ groupId, tabIds });
       } else {
         const newId = await chrome.tabs.group({ tabIds, createProperties: { windowId } });
-        await chrome.tabGroups.update(newId, { title, color: COLORS[colorIndex++ % COLORS.length] });
+        await chrome.tabGroups.update(newId, { title, color: GROUP_COLORS[colorIndex++ % GROUP_COLORS.length] });
       }
       grouped += tabIds.length;
     } catch (e) {
@@ -230,7 +159,7 @@ export async function groupTabsSemantically({
   } catch (e) {
     console.error('Error al colapsar los grupos:', e); // Las pestañas ya están agrupadas
   }
-  return { grouped, modelFailed };
+  return { grouped, ungrouped: toUngroup.length, modelFailed };
 }
 
 // ---------- Otras acciones ----------
@@ -240,8 +169,7 @@ export async function sortGroupsAlphabetically(windowId) {
   if (groups.length === 0) return;
   await saveSnapshot(windowId);
 
-  groups.sort((a, b) =>
-    (a.title || 'Sin título').localeCompare(b.title || 'Sin título', undefined, { sensitivity: 'accent', numeric: true }));
+  groups.sort(compareGroups);
   for (const group of groups) await chrome.tabGroups.move(group.id, { index: -1 });
 
   // Las pestañas sueltas quedan después de los grupos
