@@ -6,6 +6,10 @@ import { parseSite } from './text-utils.js';
 const $ = id => document.getElementById(id);
 const actionButtons = [...document.querySelectorAll('[data-action]')];
 
+// Recuerda si "More" quedó abierto. Va antes de cualquier espera para que el popup no salte al abrirse.
+$('more').open = localStorage.getItem('moreOpen') === 'true';
+$('more').addEventListener('toggle', () => localStorage.setItem('moreOpen', $('more').open));
+
 const windowId = (await chrome.windows.getCurrent()).id;
 let pendingDuplicates = [];
 

@@ -194,13 +194,14 @@ nav a[aria-current] { color: var(--text); background: var(--selected); }
 .hint.error { color: light-dark(#b91c1c, #fca5a5); }
 select { padding: 7px 8px; font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
 kbd { padding: 2px 7px; font-family: ui-monospace, monospace; background: var(--hover); border: 1px solid var(--border); border-radius: 4px; }
-#rulesList { margin: 0 0 12px; padding: 0; list-style: none; }
+#rulesList, #topicsList { margin: 0 0 12px; padding: 0; list-style: none; }
 .rule { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 0; border-top: 1px solid var(--border); }
 .rule input { flex: 1 1 130px; min-width: 0; }
 .rule .rule-value { flex: 2 1 180px; }
-.rule button { margin-left: auto; }
+.rule .topic-words { flex: 4 1 260px; }
+.rule-actions { display: flex; gap: 8px; margin-left: auto; }
+#settings .list-note { margin: 12px 0 0; }
 .setting-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-.share { margin-top: 18px; padding-top: 16px; }
 .scale { display: flex; align-items: center; gap: 12px; color: var(--muted); }
 .scale input { width: 220px; min-width: 0; accent-color: var(--accent); }
 

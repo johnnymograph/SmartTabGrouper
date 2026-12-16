@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { compileRules, convertLegacyLists, normalizeSite } from '../STG-Extension/rules.js';
 import { compareRules, mergeRules, parseRules, serializeRules } from '../STG-Extension/rules-file.js';
+import { compareTopics, compileTopics, extractTopics, mergeTopics, parseWords } from '../STG-Extension/topics.js';
 import { describeUse, isSleeping, shortAge } from '../STG-Extension/tab-use.js';
 import { parseTabs, serializeTabs } from '../STG-Extension/transfer.js';
 
@@ -51,9 +52,12 @@ test('convierte las listas antiguas', () => {
 });
 
 test('las reglas se conservan al copiarlas y leerlas', () => {
-  const rules = [site('web.whatsapp.com', 'never'), word('blender', 'group', '3D')];
-  assert.deepEqual(parseRules(serializeRules(rules)), rules);
-  assert.deepEqual(parseRules(`\uFEFF${serializeRules(rules)}`), rules);
+  const all = {
+    rules: [site('web.whatsapp.com', 'never'), word('youtube', 'ignore')],
+    topics: [{ name: '3D', words: ['blender', 'maya'] }, { name: 'Linux', words: [] }]
+  };
+  assert.deepEqual(parseRules(serializeRules(all)), all);
+  assert.deepEqual(parseRules(`\uFEFF${serializeRules(all)}`), all);
 });
 
 test('descarta textos y reglas no válidos', () => {
@@ -63,7 +67,63 @@ test('descarta textos y reglas no válidos', () => {
     version: 1,
     rules: [null, site('a.test', 'borrar'), site('', 'never'), word('x', 'group'), site('a.test', 'never')]
   });
-  assert.deepEqual(parseRules(text), [site('a.test', 'never')]);
+  assert.deepEqual(parseRules(text), { rules: [site('a.test', 'never')], topics: [] });
+
+  const onlyTopics = topics => parseRules(JSON.stringify({ format: 'smart-tab-grouper/rules', version: 1, rules: [], topics }));
+  assert.equal(onlyTopics([null, 'x', { name: ' ' }, { words: ['a'] }]), null);
+  assert.deepEqual(onlyTopics([{ name: ' Linux ', words: ['bash, zsh', null, 'Bash'] }]).topics, [{ name: 'Linux', words: ['bash', 'zsh'] }]);
+});
+
+test('lee como temas las reglas de palabra de un archivo anterior', () => {
+  const text = JSON.stringify({
+    format: 'smart-tab-grouper/rules',
+    version: 1,
+    rules: [word('blender', 'group', '3D'), site('a.test', 'never'), word('maya', 'group', '3d'), word('spam', 'never')]
+  });
+  assert.deepEqual(parseRules(text), {
+    rules: [site('a.test', 'never'), word('spam', 'never')], topics: [{ name: '3D', words: ['blender', 'maya'] }]
+  });
+});
+
+const myTopics = [
+  { name: 'Linux', words: ['ubuntu', 'debian', 'arch'] },
+  { name: '3D', words: ['blender'] },
+  { name: 'Comfy', words: ['ksampler'] },
+  { name: 'IA local', words: ['ollama', 'gguf'] }
+];
+
+test('cada pestaña va al tema con más palabras, y en un empate al primero', () => {
+  const find = compileTopics(myTopics);
+  const topicOf = (title, url = 'https://a.test/') => find({ title, url });
+  assert.equal(topicOf('Cómo instalar Ubuntu 24.04'), 'Linux');
+  assert.equal(topicOf('ComfyUI workflows'), 'Comfy');
+  assert.equal(topicOf('Guía', 'https://docs.blender.org/manual'), '3D');
+  assert.equal(topicOf('Ollama on Ubuntu'), 'Linux');
+  assert.equal(topicOf('Ollama GGUF on Ubuntu'), 'IA local');
+  assert.equal(topicOf('Search and architecture'), null); // "arch" solo como palabra completa
+  assert.equal(topicOf('Google', 'https://a.test/?q=1%253D&x=ubuntu'), null); // códigos de la URL
+  assert.equal(topicOf('Receta de paella'), null);
+});
+
+test('las reglas mandan sobre los temas', () => {
+  const { resolve } = compileRules([site('b.test', 'group', 'Trabajo'), word('oferta', 'never'), site('c.test', 'ignore')], myTopics);
+  const rule = (title, url) => resolve({ title, url }).rule;
+  assert.equal(rule('Ubuntu', 'https://b.test/').group, 'Trabajo');
+  assert.equal(rule('Oferta: Ubuntu', 'https://a.test/').action, 'never');
+  assert.equal(rule('Ubuntu', 'https://c.test/').group, 'Linux');
+});
+
+test('une los temas sin perder palabras propias', () => {
+  assert.deepEqual(parseWords(' ubuntu, Debian;bash\n, ubuntu'), ['ubuntu', 'Debian', 'bash']);
+  const incoming = [{ name: 'linux', words: ['Ubuntu', 'bash'] }, { name: 'ROMs', words: [] }, { name: '3D', words: ['blender'] }];
+  const { changes, unchanged } = compareTopics(myTopics, incoming);
+  assert.deepEqual(changes, [{ name: 'Linux', words: ['bash'], isNew: false }, { name: 'ROMs', words: [], isNew: true }]);
+  assert.equal(unchanged, 1);
+  const merged = mergeTopics(myTopics, incoming);
+  assert.deepEqual(merged[0], { name: 'Linux', words: ['ubuntu', 'debian', 'arch', 'bash'] });
+  assert.equal(merged.length, 5);
+  assert.equal(myTopics[0].words.length, 3);
+  assert.deepEqual(extractTopics([word('a', 'group', 'X'), word('b', 'never')]), { rules: [word('b', 'never')], topics: [{ name: 'X', words: ['a'] }] });
 });
 
 test('al añadir reglas se conservan las propias y se cambian las del mismo sitio', () => {

@@ -44,10 +44,10 @@ function isWebPage(tab) {
   return /^https?:/.test(tab.url || '');
 }
 
-export async function groupTabsSemantically({ windowId, includeGrouped, threshold, minTabs, rules, useModel }) {
-  const { resolve, ignoredTitles } = compileRules(rules);
+export async function groupTabsSemantically({ windowId, includeGrouped, threshold, minTabs, rules, topics, useModel }) {
+  const { resolve, ignoredTitles } = compileRules(rules, topics);
   const ownPages = chrome.runtime.getURL('');
-  // `rule` y `ignored` salen de las reglas del usuario para cada pestaña
+  // `rule` y `ignored` salen de las reglas y los temas del usuario para cada pestaña
   const tabs = (await chrome.tabs.query({ windowId }))
     .filter(tab => !tab.pinned && !tab.url?.startsWith(ownPages))
     .map(tab => ({ ...tab, ...resolve(tab) }));
@@ -66,7 +66,7 @@ export async function groupTabsSemantically({ windowId, includeGrouped, threshol
     if (key && !groupIdByTitle.has(key)) groupIdByTitle.set(key, group.id);
   }
 
-  // Primero las reglas: se cumplen aunque solo haya una pestaña
+  // Primero las reglas y los temas: se cumplen aunque solo haya una pestaña
   const plan = new Map(); // título normalizado -> { title, tabIds, groupId }
   for (const tab of candidates) {
     if (tab.rule?.action !== 'group') continue;

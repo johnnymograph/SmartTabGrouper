@@ -55,6 +55,7 @@ const group = async (title, ...tabs) => board.run(async (name, tabIds) => {
 
 const setRules = rules => board.run(value => chrome.storage.sync.set({ rules: value }), rules);
 const savedRules = () => board.run(async () => (await chrome.storage.sync.get('rules')).rules);
+const savedTopics = () => board.run(async () => (await chrome.storage.sync.get('topics')).topics);
 const textOf = id => board.run(name => document.getElementById(name).textContent, id);
 const click = id => board.run(name => document.getElementById(name).click(), id);
 
@@ -152,6 +153,69 @@ test('abre las pestañas copiadas y recrea su grupo', async () => {
   assert.deepEqual(await state(), { Zelda: 'ROMs' });
 });
 
+test('organiza por temas aunque haya una sola pestaña, y lo deshace', async () => {
+  await board.run(value => chrome.storage.sync.set({ topics: value }), [
+    { name: 'Linux', words: ['ubuntu'] }, { name: '3D', words: ['blender'] }
+  ]);
+  await setRules([{ type: 'site', value: 'chat.test', action: 'never', group: '' }]);
+  await open('a.test/Instalar Ubuntu', 'b.test/Blender donut', 'chat.test/Ubuntu chat', 'c.test/Receta paella', 'd.test/Receta tortilla');
+  const initial = await state();
+  await send('organizeTabs');
+  assert.deepEqual(await state(), {
+    'Instalar Ubuntu': 'Linux', 'Blender donut': '3D', 'Ubuntu chat': null, 'Receta paella': 'Receta', 'Receta tortilla': 'Receta'
+  });
+  await send('undo');
+  assert.deepEqual(await state(), initial);
+  assert.deepEqual(browser.errors, []);
+});
+
+test('edita, ordena y borra temas en Settings', async () => {
+  await board.run(() => { location.hash = '#settings'; });
+  await sleep(300);
+  const type = (row, field, text) => board.run((index, position, value) => {
+    const input = document.querySelectorAll('#topicsList .rule')[index].querySelectorAll('input')[position];
+    input.value = value;
+    input.dispatchEvent(new Event('input'));
+  }, row, field, text);
+  await click('addTopicBtn');
+  await sleep(200);
+  await type(0, 1, 'ubuntu, debian');
+  assert.equal(await textOf('topicsStatus'), '1 incomplete topic is not saved yet.');
+  await type(0, 0, 'Linux');
+  await sleep(700);
+  await click('addTopicBtn');
+  await sleep(200);
+  await type(1, 0, '3D');
+  await sleep(700);
+  assert.deepEqual(await savedTopics(), [{ name: 'Linux', words: ['ubuntu', 'debian'] }, { name: '3D', words: [] }]);
+  await board.run(() => document.querySelectorAll('#topicsList .move-up')[1].click());
+  await sleep(700);
+  assert.deepEqual((await savedTopics()).map(topic => topic.name), ['3D', 'Linux']);
+  await board.run(() => document.querySelector('#topicsList .rule-actions button:last-child').click());
+  await sleep(700);
+  assert.deepEqual((await savedTopics()).map(topic => topic.name), ['Linux']);
+  assert.deepEqual(browser.errors, []);
+});
+
+test('convierte en temas las reglas de palabra guardadas, y las listas antiguas', async () => {
+  const load = () => board.run(async () => {
+    const { loadRules, loadTopics } = await import('./rules.js');
+    const [rules, topics] = [await loadRules(), await loadTopics()];
+    return { rules: rules.map(rule => rule.value), topics, keys: Object.keys(await chrome.storage.sync.get()).sort() };
+  });
+  await setRules([
+    { type: 'word', value: 'blender', action: 'group', group: '3D' },
+    { type: 'site', value: 'a.test', action: 'never', group: '' },
+    { type: 'word', value: 'maya', action: 'group', group: '3D' }
+  ]);
+  assert.deepEqual(await load(), { rules: ['a.test'], topics: [{ name: '3D', words: ['blender', 'maya'] }], keys: ['rules', 'topics'] });
+  await board.run(async () => {
+    await chrome.storage.sync.clear();
+    await chrome.storage.sync.set({ savedCustomGroups: 'IA: chatgpt, claude', savedIgnoredWords: 'youtube' });
+  });
+  assert.deepEqual(await load(), { rules: ['youtube'], topics: [{ name: 'IA', words: ['chatgpt', 'claude'] }], keys: ['rules', 'topics'] });
+});
+
 test('pega reglas en Settings tras confirmarlo', async () => {
   await setRules([{ type: 'site', value: 'mio.test', action: 'never', group: '' }]);
   await board.run(async rule => {
@@ -159,16 +223,18 @@ test('pega reglas en Settings tras confirmarlo', async () => {
     location.hash = '#settings';
     await new Promise(resolve => setTimeout(resolve, 400));
     const data = new DataTransfer();
-    data.setData('text/plain', serializeRules([rule]));
+    data.setData('text/plain', serializeRules({ rules: [rule], topics: [{ name: 'Linux', words: ['ubuntu'] }] }));
     document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
   }, { type: 'site', value: 'chat.test', action: 'group', group: 'Chats' });
   await sleep(200);
-  assert.equal(await textOf('rulesImportTitle'), 'Add 1 rule?');
+  assert.equal(await textOf('rulesImportTitle'), 'Add 1 topic and 1 rule?');
   assert.equal((await savedRules()).length, 1);
   await click('rulesImportSubmit');
   await sleep(300);
   assert.deepEqual((await savedRules()).map(rule => rule.value), ['mio.test', 'chat.test']);
   assert.equal(await board.run(() => document.querySelectorAll('#rulesList .rule').length), 2);
+  assert.deepEqual(await savedTopics(), [{ name: 'Linux', words: ['ubuntu'] }]);
+  assert.equal(await board.run(() => document.querySelectorAll('#topicsList .rule').length), 1);
   assert.deepEqual(browser.errors, []);
 });
 
@@ -353,6 +419,24 @@ test('el tablero distingue las pestañas dormidas y las que no se usan', async (
   await board.run(() => window.restoreGetAll());
   assert.deepEqual(shown.Vieja, { sleeping: false, age: '12d', use: 'Last used 12 days ago' });
   assert.deepEqual(shown.Reciente, { sleeping: true, age: '', use: 'Last used today · Sleeping' });
+  assert.deepEqual(browser.errors, []);
+});
+
+test('el popup recuerda si More quedó abierto o cerrado', async () => {
+  // Abre el popup, dice cómo está More, lo pulsa si se pide y lo cierra
+  const visit = async press => {
+    const popup = await browser.openPage('popup.html');
+    const open = await popup.run(() => document.getElementById('more').open);
+    if (press) await popup.run(() => document.querySelector('#more summary').click());
+    await sleep(200);
+    const id = await popup.run(async () => (await chrome.tabs.getCurrent()).id);
+    await board.run(tabId => chrome.tabs.remove(tabId), id);
+    return open;
+  };
+  assert.equal(await visit(true), false);
+  assert.equal(await visit(false), true);
+  assert.equal(await visit(true), true);
+  assert.equal(await visit(false), false);
   assert.deepEqual(browser.errors, []);
 });
 

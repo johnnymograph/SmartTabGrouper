@@ -1,9 +1,10 @@
 import { matchesKeyword, normalizeText, parseCustomGroups, parseIgnoredWords, parseSite } from './text-utils.js';
+import { compileTopics, extractTopics, mergeTopics } from './topics.js';
 
 /**
  * Regla: { type, value, action, group }
  *   type:   'site' (dominio, con ruta opcional) o 'word' (en el título o la URL)
- *   action: 'group'  -> siempre en el grupo `group`
+ *   action: 'group'  -> siempre en el grupo `group` (solo sitios: con palabras es un tema)
  *           'never'  -> nunca se agrupa
  *           'ignore' -> se agrupa por tema, sin contar ese sitio o palabra
  */
@@ -55,8 +56,9 @@ function compareSpecificity(a, b) {
   return y[0] - x[0] || y[1] - x[1] || y[2] - x[2];
 }
 
-// Prepara las reglas para consultarlas pestaña por pestaña
-export function compileRules(rules) {
+// Prepara las reglas y los temas para consultarlos pestaña por pestaña
+export function compileRules(rules, topics = []) {
+  const findTopic = compileTopics(topics);
   const complete = rules.filter(isCompleteRule);
   const siteRules = complete.filter(rule => rule.type === 'site').sort(compareSpecificity);
   const wordRules = complete.filter(rule => rule.type === 'word');
@@ -69,12 +71,17 @@ export function compileRules(rules) {
     // Nombres que el agrupamiento automático no debe usar
     ignoredTitles: [...ignoredWords, ...siteNames],
 
-    // Las reglas de sitio mandan sobre las de palabra. `rule` es la que decide el destino, si hay alguna
+    // Mandan las reglas de sitio, luego las de palabra y luego los temas.
+    // `rule` es la que decide el destino, si hay alguna
     resolve(tab) {
       const siteRule = siteRules.find(rule => matchesSite(tab.url, rule.value));
-      const rule = siteRule && siteRule.action !== 'ignore'
+      let rule = siteRule && siteRule.action !== 'ignore'
         ? siteRule
         : wordRules.find(item => item.action !== 'ignore' && matchesKeyword(tab, item.value));
+      if (!rule) {
+        const topic = findTopic(tab);
+        if (topic) rule = { action: 'group', group: topic };
+      }
       const ignored = siteRule?.action === 'ignore'
         ? [...ignoredWords, ...parseIgnoredWords(parseSite(tab.url).name)]
         : ignoredWords;
@@ -95,16 +102,29 @@ export function convertLegacyLists(customGroups, ignoredWords) {
   ];
 }
 
-export async function loadRules() {
-  const { rules, savedCustomGroups, savedIgnoredWords } =
-    await chrome.storage.sync.get(['rules', 'savedCustomGroups', 'savedIgnoredWords']);
-  if (rules) return rules;
-  const converted = convertLegacyLists(savedCustomGroups, savedIgnoredWords);
-  if (converted.length > 0) {
-    await saveRules(converted);
-    await chrome.storage.sync.remove(['savedCustomGroups', 'savedIgnoredWords']);
+// Lee las reglas y los temas, y convierte lo que guardaron las versiones anteriores
+async function loadAll() {
+  const { rules, topics = [], savedCustomGroups, savedIgnoredWords } =
+    await chrome.storage.sync.get(['rules', 'topics', 'savedCustomGroups', 'savedIgnoredWords']);
+  const all = rules ?? convertLegacyLists(savedCustomGroups, savedIgnoredWords);
+  const converted = extractTopics(all);
+  const result = { rules: converted.rules, topics: mergeTopics(topics, converted.topics) };
+  if (converted.topics.length > 0 || (!rules && all.length > 0)) {
+    try {
+      await chrome.storage.sync.set(result); // juntos, para no perder nada a medias
+      await chrome.storage.sync.remove(['savedCustomGroups', 'savedIgnoredWords']);
+    } catch (e) {
+      console.error('No se pudieron guardar las reglas convertidas:', e); // se reintenta al volver a leerlas
+    }
   }
-  return converted;
+  return result;
+}
+
+export const loadRules = async () => (await loadAll()).rules;
+export const loadTopics = async () => (await loadAll()).topics;
+
+export async function saveTopics(topics) {
+  await chrome.storage.sync.set({ topics });
 }
 
 export async function saveRules(rules) {

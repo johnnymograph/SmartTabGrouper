@@ -35,33 +35,45 @@
 
   <main id="settings" hidden>
     <section>
+      <h2><span aria-hidden="true">📚</span> Topics</h2>
+      <p>The groups your tabs go to first. A tab joins a topic when its title or address contains the topic’s name or any of its words.</p>
+      <ul id="topicsList"></ul>
+      <p id="topicsEmpty" class="hint">No topics yet. For example: Linux, with the words ubuntu, debian, bash.</p>
+      <div class="setting-actions">
+        <button id="addTopicBtn" class="add-item">Add topic</button>
+        <span id="topicsStatus" class="hint" role="status"></span>
+      </div>
+      <p class="hint list-note">If a tab fits several topics, the one with the most matching words wins. On a tie, the first in the list.</p>
+    </section>
+
+    <section>
       <h2><span aria-hidden="true">📋</span> Rules</h2>
-      <p>Decide what happens with a site or word when you organize. Site rules win over word rules, and rules win over everything else.</p>
+      <p>Exceptions for a site or word. Rules win over topics, and site rules win over word rules.</p>
       <ul id="rulesList"></ul>
       <p id="rulesEmpty" class="hint">No rules yet. For example: never group web.whatsapp.com.</p>
       <div class="setting-actions">
-        <button id="addRuleBtn">Add rule</button>
+        <button id="addRuleBtn" class="add-item">Add rule</button>
         <span id="rulesStatus" class="hint" role="status"></span>
-      </div>
-      <div class="setting share">
-        <div>
-          <strong>Copy or back up your rules</strong>
-          <div class="hint">Each browser profile has its own rules.</div>
-        </div>
-        <div class="setting-actions">
-          <button id="copyRulesBtn">Copy rules</button>
-          <button id="pasteRulesBtn">Paste rules</button>
-          <button id="saveRulesBtn">Save to file</button>
-          <button id="loadRulesBtn">Load from file</button>
-          <input type="file" id="rulesFileInput" accept=".json,application/json" hidden>
-        </div>
       </div>
       <datalist id="groupNames"></datalist>
     </section>
 
     <section>
+      <h2><span aria-hidden="true">💾</span> Copy or back up</h2>
+      <p>Each browser profile has its own topics and rules. Take them to another profile, or keep them in a file.</p>
+      <div class="setting-actions">
+        <button id="copyRulesBtn">Copy</button>
+        <button id="pasteRulesBtn">Paste</button>
+        <button id="saveRulesBtn">Save to file</button>
+        <button id="loadRulesBtn">Load from file</button>
+        <input type="file" id="rulesFileInput" accept=".json,application/json" hidden>
+        <span id="shareStatus" class="hint" role="status"></span>
+      </div>
+    </section>
+
+    <section>
       <h2><span aria-hidden="true">🧩</span> Grouping</h2>
-      <p>How Organize groups the tabs that have no rule.</p>
+      <p>How Organize groups the tabs that have no topic or rule.</p>
       <div class="setting">
         <label for="thresholdRange">How similar tabs must be</label>
         <div class="scale">

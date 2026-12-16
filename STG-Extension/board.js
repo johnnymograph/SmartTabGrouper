@@ -588,7 +588,7 @@ async function keepGroup(group) {
     if (!title) return;
   }
   const done = await perform(() => send('setGroupKept', { groupId: group.id, kept: true, title }));
-  if (done) showUndoToast(`Organize won’t change ${title}. Only a rule for this group can add tabs to it.`);
+  if (done) showUndoToast(`Organize won’t change ${title}. Only a rule or topic for this group can add tabs to it.`);
 }
 
 async function releaseGroup(group) {
