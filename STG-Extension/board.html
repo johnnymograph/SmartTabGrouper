@@ -94,6 +94,27 @@
       </div>
     </section>
 
+    <section id="raindropSettings">
+      <h2><span aria-hidden="true">💧</span> Raindrop</h2>
+      <p>Send tabs or whole groups to your Raindrop.io collections from the tab board.</p>
+      <div id="raindropSetup">
+        <ol>
+          <li>Open <a href="https://app.raindrop.io/settings/integrations" target="_blank" rel="noreferrer">Integrations in Raindrop</a> and create a new app. Any name works.</li>
+          <li>Open that app, create its <strong>test token</strong> and copy it.</li>
+          <li>Paste it here. It gives access to your Raindrop account, so don’t share it.</li>
+        </ol>
+        <div class="setting-actions">
+          <input type="password" id="raindropToken" aria-label="Raindrop test token" placeholder="Test token" autocomplete="off" spellcheck="false">
+          <button id="raindropConnect">Connect</button>
+        </div>
+      </div>
+      <div class="setting-actions">
+        <span id="raindropStatus" class="hint" role="status"></span>
+        <button id="raindropDisconnect" hidden>Disconnect</button>
+      </div>
+      <p class="hint list-note">The token stays in this browser profile. It is never included when you copy or back up your rules.</p>
+    </section>
+
     <section>
       <h2><span aria-hidden="true">⌨️</span> Keyboard shortcut</h2>
       <p>Organize the current window without opening the popup.</p>
@@ -126,6 +147,7 @@
   <div id="selectionBar" hidden>
     <strong id="selectionCount"></strong>
     <button id="moveBtn">Move to group…</button>
+    <button id="raindropBtn">Send to Raindrop…</button>
     <button id="copyBtn">Copy to another profile…</button>
     <button id="ungroupBtn">Remove from group</button>
     <button id="closeBtn">Close tabs…</button>
@@ -163,6 +185,26 @@
       <button type="button" id="rulesImportCancel">Cancel</button>
       <button type="button" id="rulesImportSubmit" class="primary"></button>
     </div>
+  </dialog>
+
+  <dialog id="raindropDialog" aria-labelledby="raindropTitle">
+    <form id="raindropForm">
+      <h2 id="raindropTitle"></h2>
+      <p id="raindropSkipped" class="hint"></p>
+      <label for="raindropCollection">Save in</label>
+      <select id="raindropCollection"></select>
+      <div id="raindropNameField">
+        <label for="raindropName">Collection name</label>
+        <input type="text" id="raindropName" maxlength="100" autocomplete="off">
+      </div>
+      <label id="raindropSkipField" class="check"><input type="checkbox" id="raindropSkip"> <span id="raindropSkipText"></span></label>
+      <label class="check"><input type="checkbox" id="raindropClose"> Close tabs after saving</label>
+      <p id="raindropSendStatus" class="hint" role="status"></p>
+      <div class="dialog-actions">
+        <button type="button" id="raindropCancel">Cancel</button>
+        <button type="submit" id="raindropSubmit" class="primary"></button>
+      </div>
+    </form>
   </dialog>
 
   <dialog id="nameDialog">

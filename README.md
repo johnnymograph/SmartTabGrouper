@@ -20,6 +20,13 @@ STG-Extension/models/Xenova/paraphrase-multilingual-MiniLM-L12-v2/
   onnx/model_quantized.onnx
 ```
 
+## Enviar pestañas a Raindrop
+
+En **Settings > Raindrop** se conecta la cuenta con un *test token*, que se crea en
+[Raindrop](https://app.raindrop.io/settings/integrations). Se guarda solo en ese perfil del navegador.
+La extensión envía a Raindrop el título y la dirección de las pestañas elegidas, y solo las cierra
+cuando Raindrop confirma que las guardó.
+
 ## Pruebas
 
 Necesitan [Node.js](https://nodejs.org) 22 o posterior y Chrome. Abren un Chrome aparte, con un perfil temporal,

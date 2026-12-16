@@ -378,14 +378,14 @@ test('los menús solo ofrecen lo que no se hace con un clic', async () => {
     return menu.matches(':popover-open') ? [...menu.querySelectorAll('button')].map(node => node.textContent) : null;
   }, selector, text);
 
-  assert.deepEqual(await menuOf('.tab', 'Uno'), ['Move tab to group…', 'Copy tab to another profile…', 'Rule for a.test…']);
+  assert.deepEqual(await menuOf('.tab', 'Uno'), ['Move tab to group…', 'Send tab to Raindrop…', 'Copy tab to another profile…', 'Rule for a.test…']);
   assert.deepEqual(await menuOf('.tab', 'Fijada'), ['Rule for c.test…']);
   assert.equal(await menuOf('.tab[title*="chrome://version"]', ''), null);
   assert.deepEqual(await menuOf('.column-header', 'Números'), [
-    'Rename group…', 'Keep this group as is', 'Copy group to another profile…', 'Ungroup tabs', 'Close group (2 tabs)…'
+    'Rename group…', 'Keep this group as is', 'Send group to Raindrop…', 'Copy group to another profile…', 'Ungroup tabs', 'Close group (2 tabs)…'
   ]);
   await board.run(() => document.querySelector('.groups .column-header input').click());
-  assert.deepEqual(await menuOf('.tab', 'Uno'), ['Move 2 tabs to group…', 'Copy 2 tabs to another profile…']);
+  assert.deepEqual(await menuOf('.tab', 'Uno'), ['Move 2 tabs to group…', 'Send 2 tabs to Raindrop…', 'Copy 2 tabs to another profile…']);
   await board.run(async () => {
     document.getElementById('menu').hidePopover();
     document.getElementById('clearBtn').click();
@@ -408,7 +408,7 @@ test('el tablero distingue las pestañas dormidas y las que no se usan', async (
     window.restoreGetAll = () => { chrome.windows.getAll = getAll; };
     chrome.windows.getAll = async options => {
       const windows = await getAll.call(chrome.windows, options);
-      for (const tab of windows.flatMap(item => item.tabs)) if (tab.id === id) tab.lastAccessed -= 12 * 86400000;
+      for (const tab of windows.flatMap(item => item.tabs)) if (tab.id === id) tab.lastAccessed -= 12.1 * 86400000;
       return windows;
     };
   }, oldId);
@@ -420,6 +420,167 @@ test('el tablero distingue las pestañas dormidas y las que no se usan', async (
   assert.deepEqual(shown.Vieja, { sleeping: false, age: '12d', use: 'Last used 12 days ago' });
   assert.deepEqual(shown.Reciente, { sleeping: true, age: '', use: 'Last used today · Sleeping' });
   assert.deepEqual(browser.errors, []);
+});
+
+// Raindrop simulado dentro del tablero: las pruebas no salen a internet
+async function mockRaindrop({ existing = [], fail = null } = {}) {
+  await board.run(async (links, failure) => {
+    const calls = window.raindropCalls = [];
+    window.raindropFail = failure;
+    window.realFetch ??= window.fetch;
+    const answer = (body, status = 200) => new Response(JSON.stringify(body), { status });
+    window.fetch = async (url, options) => {
+      const path = url.replace('https://api.raindrop.io/rest/v1/', '');
+      const body = options.body && JSON.parse(options.body);
+      calls.push({ path, body });
+      if (options.headers.Authorization !== 'Bearer clave-buena') return answer({ result: false }, 401);
+      if (path === window.raindropFail) return answer({ result: false }, 500);
+      if (path === 'collections') {
+        return answer({ items: [{ _id: 1, title: 'Música', access: { level: 4 } }, { _id: 2, title: 'Ajena', access: { level: 1 } }] });
+      }
+      if (path === 'collections/childrens') return answer({ items: [{ _id: 3, title: 'Salsa', parent: { $id: 1 } }] });
+      if (path === 'collection') return answer({ item: { _id: 9, title: body.title } });
+      if (path === 'import/url/exists') return answer({ result: links.length > 0, ids: links.map((link, index) => index) });
+      if (path.startsWith('raindrop/')) return answer({ item: { collection: { $id: 1 }, ...links[path.split('/')[1]] } });
+      if (path === 'raindrops') return answer({ items: body.items });
+      return answer({}, 404);
+    };
+    await chrome.storage.local.set({ raindropToken: 'clave-buena' });
+  }, existing, fail);
+}
+const restoreFetch = () => board.run(async () => {
+  window.fetch = window.realFetch;
+  document.getElementById('raindropDialog').close();
+  await chrome.storage.local.remove('raindropToken');
+});
+const raindropCalls = path => board.run(name => window.raindropCalls.filter(call => call.path === name).map(call => call.body), path);
+// Abre el menú del grupo y elige enviarlo
+async function openRaindrop(groupId) {
+  await sleep(500);
+  await board.run(id => {
+    document.querySelector(`.column[data-group-id="${id}"] .more`).click();
+    [...document.querySelectorAll('#menu button')].find(item => item.textContent === 'Send group to Raindrop…').click();
+  }, groupId);
+  await sleep(400);
+}
+
+test('envía un grupo a una colección nueva de Raindrop, lo cierra y lo reabre', async () => {
+  await mockRaindrop();
+  try {
+    await open('a.test/Uno', 'b.test/Dos', 'c.test/Tres');
+    const groupId = await group('Cumbia', 'Uno', 'Dos');
+    const initial = await state();
+    await openRaindrop(groupId);
+    assert.equal(await textOf('raindropTitle'), 'Send 2 tabs to Raindrop');
+    assert.deepEqual(await board.run(() => [...document.querySelectorAll('#raindropCollection option')].map(node => node.textContent)),
+      ['New collection', 'Unsorted', 'Música', '    Salsa']);
+    await click('raindropSubmit');
+    await sleep(600);
+    assert.deepEqual(await raindropCalls('collection'), [{ title: 'Cumbia' }]);
+    const [{ items }] = await raindropCalls('raindrops');
+    assert.deepEqual(items.map(item => [item.title, item.link, item.collection.$id]),
+      [['Uno', 'http://a.test/Uno', 9], ['Dos', 'http://b.test/Dos', 9]]);
+    assert.deepEqual(await state(), { Tres: null });
+    assert.equal(await textOf('toastText'), '2 tabs saved to Cumbia. 2 tabs closed.');
+    await click('toastAction');
+    await waitForTabs(3);
+    assert.deepEqual(await state(), initial);
+    assert.deepEqual(browser.errors, []);
+  } finally {
+    await restoreFetch();
+  }
+});
+
+test('reutiliza la colección con el nombre del grupo y no repite enlaces', async () => {
+  await mockRaindrop({ existing: [{ link: 'http://a.test/Uno' }, { link: 'http://b.test/Dos', collection: { $id: -99 } }] });
+  try {
+    await open('a.test/Uno', 'b.test/Dos');
+    await openRaindrop(await group('salsa', 'Uno', 'Dos'));
+    assert.equal(await board.run(() => document.getElementById('raindropCollection').value), '3');
+    assert.equal(await textOf('raindropSkipText'), 'Don’t save again the tab that is already in Raindrop');
+    await click('raindropClose');
+    await click('raindropSubmit');
+    await sleep(500);
+    assert.deepEqual(await raindropCalls('collection'), []);
+    // La que está en la papelera de Raindrop sí se guarda
+    assert.deepEqual((await raindropCalls('raindrops'))[0].items.map(item => item.title), ['Dos']);
+    assert.deepEqual(await state(), { Uno: 'salsa', Dos: 'salsa' });
+    assert.equal(await textOf('toastText'), '1 tab saved to Salsa.');
+    assert.deepEqual(browser.errors, []);
+  } finally {
+    await restoreFetch();
+  }
+});
+
+test('si Raindrop falla no cierra nada, y al reintentar no crea otra colección', async () => {
+  await mockRaindrop({ fail: 'raindrops' });
+  try {
+    await open('a.test/Uno', 'b.test/Dos');
+    await openRaindrop(await group('Cumbia', 'Uno', 'Dos'));
+    await click('raindropSubmit');
+    await sleep(500);
+    assert.match(await textOf('raindropSendStatus'), /No tabs were closed\.$/);
+    assert.deepEqual(await state(), { Uno: 'Cumbia', Dos: 'Cumbia' });
+    await board.run(() => { window.raindropFail = null; });
+    await click('raindropSubmit');
+    await sleep(600);
+    assert.equal((await raindropCalls('collection')).length, 1);
+    assert.deepEqual(await state(), {});
+  } finally {
+    await restoreFetch();
+  }
+});
+
+test('más de 100 pestañas: tras un fallo a medias solo envía las que faltan', async () => {
+  await mockRaindrop();
+  try {
+    const result = await board.run(async () => {
+      const { getLinks, saveLinks } = await import('./raindrop.js');
+      const tabs = Array.from({ length: 150 }, (_, index) => ({ url: `http://a.test/${index}`, title: `T${index}` }));
+      const links = getLinks([...tabs, tabs[0], { url: 'chrome://settings/' }]);
+      const progress = [];
+      await saveLinks(links, 1, count => progress.push(count));
+      const sent = window.raindropCalls.map(call => call.body.items.length);
+      return { total: links.length, progress, sent, rest: getLinks(tabs, new Set(links.slice(0, 100).map(item => item.link))).length };
+    });
+    assert.deepEqual(result, { total: 150, progress: [100, 150], sent: [100, 50], rest: 50 });
+  } finally {
+    await restoreFetch();
+  }
+});
+
+test('conecta Raindrop solo con una clave válida, y la clave no sale en las copias', async () => {
+  await mockRaindrop();
+  try {
+    await board.run(async () => {
+      await chrome.storage.local.remove('raindropToken');
+      location.hash = '#settings?raindrop=1';
+    });
+    await sleep(300);
+    const submit = async token => {
+      await board.run(value => { document.getElementById('raindropToken').value = value; }, token);
+      await click('raindropConnect');
+      await sleep(300);
+      return board.run(async () => (await chrome.storage.local.get('raindropToken')).raindropToken ?? null);
+    };
+    assert.equal(await submit('clave-mala'), null);
+    assert.equal(await textOf('raindropStatus'), 'Raindrop didn’t accept this token. Copy it again.');
+    assert.equal(await submit(' clave-buena '), 'clave-buena');
+    assert.equal(await textOf('raindropStatus'), 'Connected in this profile.');
+    const backup = await board.run(async () => {
+      const { serializeRules } = await import('./rules-file.js');
+      const { loadRules, loadTopics } = await import('./rules.js');
+      return serializeRules({ rules: await loadRules(), topics: await loadTopics() })
+        + JSON.stringify(await chrome.storage.sync.get());
+    });
+    assert.ok(!backup.includes('clave-buena'));
+    await click('raindropDisconnect');
+    await sleep(200);
+    assert.equal(await board.run(() => document.getElementById('raindropSetup').hidden), false);
+    assert.deepEqual(browser.errors, []);
+  } finally {
+    await restoreFetch();
+  }
 });
 
 test('el popup recuerda si More quedó abierto o cerrado', async () => {

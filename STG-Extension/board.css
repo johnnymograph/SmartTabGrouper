@@ -49,7 +49,7 @@ header {
   border-bottom: 1px solid var(--border);
 }
 h1 { margin: 0; font-size: 16px; white-space: nowrap; }
-input[type="search"], input[type="text"] {
+input[type="search"], input[type="text"], input[type="password"] {
   padding: 8px 10px;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -200,6 +200,11 @@ kbd { padding: 2px 7px; font-family: ui-monospace, monospace; background: var(--
 .rule .rule-value { flex: 2 1 180px; }
 .rule .topic-words { flex: 4 1 260px; }
 .rule-actions { display: flex; gap: 8px; margin-left: auto; }
+#raindropSetup ol { margin: 0 0 14px; padding-left: 20px; }
+#raindropSetup li { margin-bottom: 4px; }
+#raindropSetup a { color: var(--accent); }
+#raindropToken { flex: 0 1 320px; min-width: 0; }
+#settings #raindropSetup + .setting-actions { margin-top: 12px; }
 #settings .list-note { margin: 12px 0 0; }
 .setting-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .scale { display: flex; align-items: center; gap: 12px; color: var(--muted); }
@@ -236,7 +241,11 @@ kbd { padding: 2px 7px; font-family: ui-monospace, monospace; background: var(--
   transform: translateX(-50%);
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 10px;
+  width: max-content;
+  max-width: calc(100vw - 32px);
   padding: 10px 14px;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -267,6 +276,12 @@ dialog { width: 340px; padding: 18px; color: var(--text); background: var(--surf
 dialog::backdrop { background: rgb(0 0 0 / 0.4); }
 dialog label { display: block; margin-bottom: 8px; font-weight: 600; }
 dialog input { width: 100%; }
+#raindropCollection { width: 100%; }
+#raindropNameField, #raindropDialog .check, #raindropSendStatus { margin-top: 12px; }
+#raindropSendStatus:empty { display: none; }
+#raindropSendStatus { margin-bottom: 0; }
+dialog .check { display: flex; align-items: center; gap: 8px; margin-bottom: 0; font-weight: 400; }
+dialog .check input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
 dialog.wide { width: min(560px, calc(100vw - 32px)); }
 dialog h2 { margin: 0 0 6px; font-size: 16px; }
 dialog p { margin: 0 0 12px; }

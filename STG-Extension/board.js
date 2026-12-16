@@ -1,6 +1,7 @@
 import { setupCardWidth } from './card-width.js';
 import { loadKeptGroups } from './kept-groups.js';
 import { describeClose, describeOrganize, describeUndo, send } from './messages.js';
+import { setupRaindrop, setupRaindropSettings } from './raindrop-view.js';
 import { compileRules, loadRules, upsertRule } from './rules.js';
 import { NO_GROUP } from './settings.js';
 import { flushRules, showSettings, startRule } from './settings-view.js';
@@ -434,6 +435,29 @@ const transfer = setupTransfer({
 });
 const copyTabs = tabIds => transfer.startCopy(tabIds).catch(showError);
 
+const raindrop = setupRaindrop({ showToast, onSaved: finishRaindrop });
+const sendToRaindrop = (tabIds, name) => raindrop.start(tabIds, name).catch(showError);
+
+async function finishRaindrop({ tabs, count, name, close }) {
+  const text = count > 0
+    ? `${plural(count, 'tab')} saved to ${name}.`
+    : `${tabs.length === 1 ? 'This tab was' : 'These tabs were'} already in Raindrop.`;
+  let result = { closed: 0, open: 0 };
+  const done = await perform(async () => {
+    selected.clear();
+    lastChecked = null;
+    if (!close) return;
+    // Una pestaña que cambió de página durante el envío no está guardada: se queda abierta
+    const urls = new Map(tabs.map(tab => [tab.id, tab.url]));
+    const tabIds = (await chrome.tabs.query({})).filter(tab => urls.get(tab.id) === tab.url).map(tab => tab.id);
+    if (tabIds.length > 0) result = await send('closeTabs', { tabIds });
+  });
+  if (!done) return;
+  // Reabre las pestañas; los enlaces siguen en Raindrop
+  if (result.closed > 0) showToast(`${text} ${describeClose(result)}`, { label: 'Reopen tabs', run: undo });
+  else showToast(result.open > 0 ? `${text} ${describeClose(result)}` : text);
+}
+
 // ---------- Menús ----------
 
 // items: [{ label, color, action }]
@@ -503,6 +527,7 @@ function openTabMenu(tabId, x, y) {
   if (tabs.every(tab => !tab.pinned)) {
     items.push(
       { label: `Move ${what} to group…`, action: () => openMoveMenu(tabIds, x, y) },
+      { label: `Send ${what} to Raindrop…`, action: () => sendToRaindrop(tabIds) },
       { label: `Copy ${what} to another profile…`, action: () => copyTabs(tabIds) }
     );
   }
@@ -605,6 +630,7 @@ function openGroupMenu(groupId, x, y) {
     isKept(group)
       ? { label: 'Let Organize change this group', action: () => releaseGroup(group) }
       : { label: 'Keep this group as is', action: () => keepGroup(group) },
+    { label: 'Send group to Raindrop…', action: () => sendToRaindrop(tabIds, group.title) },
     { label: 'Copy group to another profile…', action: () => copyTabs(tabIds) },
     { label: 'Ungroup tabs', action: () => removeFromGroup(tabIds) },
     { label: tabIds.length > 1 ? `Close group (${tabIds.length} tabs)…` : 'Close group', action: () => closeTabs(tabIds, x, y) }
@@ -756,6 +782,11 @@ async function showView() {
   }
   $('selectionBar').hidden = true;
   await showSettings();
+  if (new URLSearchParams(query).has('raindrop')) {
+    history.replaceState(null, '', '#settings');
+    $('raindropSettings').scrollIntoView({ block: 'center' });
+    $('raindropToken').focus({ preventScroll: true });
+  }
   const site = new URLSearchParams(query).get('site');
   if (site) {
     // Sin el sitio en la dirección, recargar no vuelve a abrir la regla
@@ -773,6 +804,7 @@ $('search').addEventListener('input', () => {
   render();
 });
 $('undoBtn').addEventListener('click', undo);
+$('raindropBtn').addEventListener('click', () => sendToRaindrop(inBoardOrder(selected)));
 $('copyBtn').addEventListener('click', () => copyTabs(inBoardOrder(selected)));
 $('closeBtn').addEventListener('click', event => {
   const { left, top } = event.target.getBoundingClientRect();
@@ -813,6 +845,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.keptGroups) scheduleRefresh();
 });
 
+await setupRaindropSettings().catch(showError);
 setupCardWidth(board, document.querySelector('#cardWidth input'));
 await refresh().catch(showError);
 await showView().catch(showError);
