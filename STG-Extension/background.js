@@ -6,9 +6,9 @@ import {
   findDuplicateTabs,
   closeDuplicateTabs
 } from './tab-grouper.js';
-import { forgetGroupIds, setGroupKept, trackGroup } from './kept-groups.js';
+import { forgetGroupIds, trackGroup } from './kept-groups.js';
 import { closeTabs } from './tab-closer.js';
-import { moveTabs, renameGroup } from './tab-mover.js';
+import { changeProtection, moveTabs, renameGroup, ungroupTabs } from './tab-mover.js';
 import { openTabs } from './tab-opener.js';
 import { canUndo, undoLastChange } from './undo.js';
 import { downloadModel, deleteModel, getModelState, setModelState } from './semantic.js';
@@ -26,10 +26,11 @@ const actions = {
   findDuplicates: ({ windowId }) => findDuplicateTabs(windowId),
   closeDuplicates: ({ windowId, tabIds }) => closeDuplicateTabs(windowId, tabIds),
   closeTabs: request => closeTabs(request),
-  setGroupKept: request => setGroupKept(request),
+  setGroupKept: request => changeProtection(request),
   canUndo: ({ windowId }) => canUndo(windowId),
   undo: ({ windowId }) => undoLastChange(windowId),
   moveTabs: request => moveTabs(request),
+  ungroupTabs: request => ungroupTabs(request),
   renameGroup: request => renameGroup(request),
   openTabs: request => openTabs(request),
   getModelState: () => getModelState(),

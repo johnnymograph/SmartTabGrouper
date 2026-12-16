@@ -1,7 +1,9 @@
+import { setGroupKept } from './kept-groups.js';
 import { NO_GROUP } from './settings.js';
 
 // Historial de cambios, del más antiguo al más reciente. Cada uno guarda cómo estaban las
-// ventanas ({ windowIds, windows, movedTabIds }) o las pestañas cerradas ({ windowIds, closedTabs }).
+// ventanas ({ windowIds, windows, movedTabIds }), las pestañas cerradas ({ windowIds, closedTabs })
+// o la protección de un grupo ({ windowIds, protection: { groupId, title, kept } }).
 // Va en storage.session porque el service worker puede apagarse en cualquier momento.
 const HISTORY_KEY = 'undoHistory';
 const MAX_CHANGES = 20;
@@ -34,6 +36,19 @@ export async function saveSnapshot(windowIds, movedTabIds = []) {
 // Al deshacer un cierre solo se reabren las pestañas: lo demás queda como esté en ese momento
 export async function saveClosedTabs(closedTabs) {
   await addChange({ windowIds: [...new Set(closedTabs.map(tab => tab.windowId))], closedTabs });
+}
+
+export async function saveProtection({ id, windowId, title }, kept) {
+  await addChange({ windowIds: [windowId], protection: { groupId: id, title, kept } });
+}
+
+// Devuelve false si el grupo ya no existe
+async function restoreProtection({ groupId, title, kept }) {
+  const group = await chrome.tabGroups.get(groupId).catch(() => null);
+  if (!group) return false;
+  await setGroupKept({ groupId, kept });
+  if (group.title !== title) await chrome.tabGroups.update(groupId, { title });
+  return true;
 }
 
 // Al reabrir una pestaña o recrear un grupo cambia su id: se anota en newIds { tabs, groups }
@@ -90,6 +105,9 @@ export async function canUndo(windowId) {
 function updateIds(record, { tabs, groups }) {
   const tabId = id => tabs.get(id) ?? id;
   const groupId = id => groups.get(id) ?? id;
+  if (record.protection) {
+    return { ...record, protection: { ...record.protection, groupId: groupId(record.protection.groupId) } };
+  }
   if (record.closedTabs) {
     return {
       ...record,
@@ -186,6 +204,8 @@ export async function undoLastChange(windowId) {
     if (record.closedTabs) {
       const { reopened, failed } = await reopenTabs(record.closedTabs, newIds);
       result = { undone: reopened > 0, reopened, failed };
+    } else if (record.protection) {
+      result = { undone: await restoreProtection(record.protection) };
     } else {
       const openWindows = new Set((await chrome.windows.getAll()).map(window => window.id));
       for (const snapshot of record.windows) {

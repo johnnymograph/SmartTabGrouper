@@ -1,3 +1,4 @@
+import { setupCardWidth } from './card-width.js';
 import { loadKeptGroups } from './kept-groups.js';
 import { describeClose, describeOrganize, describeUndo, send } from './messages.js';
 import { compileRules, loadRules, upsertRule } from './rules.js';
@@ -75,6 +76,8 @@ function showToast(text, action) {
   $('toast').hidden = false;
   toastTimer = setTimeout(hideToast, TOAST_MS);
 }
+// Para los cambios fáciles de pulsar sin querer
+const showUndoToast = text => showToast(text, { label: 'Undo', run: undo });
 $('toastClose').addEventListener('click', hideToast);
 for (const name of ['mouseenter', 'focusin']) $('toast').addEventListener(name, () => clearTimeout(toastTimer));
 $('toast').addEventListener('mouseleave', () => { toastTimer = setTimeout(hideToast, TOAST_MS); });
@@ -132,7 +135,7 @@ function getFilter() {
 function createTab(tab) {
   const row = element('li', 'tab');
   row.dataset.tabId = tab.id;
-  row.title = tab.url || '';
+  row.title = [tab.title, tab.url].filter(Boolean).join('\n');
 
   if (!tab.pinned) {
     row.draggable = true;
@@ -177,6 +180,19 @@ function createColumn({ key, name, color, windowId, groupId, tabs, total, isGrou
 
   const header = element('div', 'column-header');
   if (isGroup) header.dataset.color = color;
+  // Al buscar, marca solo las pestañas que se ven
+  const selectable = tabs.filter(tab => !tab.pinned);
+  if (selectable.length > 0) {
+    const count = selectable.filter(tab => selected.has(tab.id)).length;
+    const checkbox = element('input');
+    checkbox.type = 'checkbox';
+    checkbox.checked = count === selectable.length;
+    checkbox.indeterminate = count > 0 && !checkbox.checked;
+    checkbox.dataset.focusKey = `check-${key}`;
+    checkbox.title = checkbox.checked ? 'Deselect all tabs' : 'Select all tabs';
+    checkbox.setAttribute('aria-label', `Select all tabs in ${name}`);
+    header.append(checkbox);
+  }
   const label = element('span', 'name', name);
   label.title = name;
   header.append(label, element('span', 'count', tabs.length === total ? total : `${tabs.length} of ${total}`));
@@ -464,12 +480,13 @@ function openMoveMenu(tabIds, x, y) {
 }
 
 async function removeFromGroup(tabIds) {
-  // Cada pestaña se queda en su ventana
-  const tabs = allTabs().filter(tab => tabIds.includes(tab.id) && tab.groupId !== NO_GROUP);
-  for (const windowId of new Set(tabs.map(tab => tab.windowId))) {
-    const ids = tabs.filter(tab => tab.windowId === windowId).map(tab => tab.id);
-    await moveTabs(ids, { windowId, groupId: NO_GROUP });
-  }
+  let result;
+  const done = await perform(async () => {
+    result = await send('ungroupTabs', { tabIds });
+    selected.clear();
+    lastChecked = null;
+  });
+  if (done && result.ungrouped > 0) showUndoToast(`${plural(result.ungrouped, 'tab')} ungrouped.`);
 }
 
 function openTabMenu(tabId, x, y) {
@@ -525,7 +542,7 @@ function closeTabs(tabIds, x, y) {
   const close = async () => {
     let result;
     const done = await perform(async () => { result = await send('closeTabs', { tabIds }); });
-    if (done) showToast(describeClose(result), result.closed > 0 ? { label: 'Reopen', run: undo } : undefined);
+    if (done) (result.closed > 0 ? showUndoToast : showToast)(describeClose(result));
   };
   if (tabIds.length === 1) {
     close();
@@ -557,6 +574,13 @@ async function organize(windowId) {
   if (done) showToast(describeOrganize(result));
 }
 
+async function renameGroup(group) {
+  const title = await askName({ label: 'Group name', submit: 'Rename', value: group.title || '' });
+  if (title === null || title === (group.title || '')) return;
+  const done = await perform(() => send('renameGroup', { groupId: group.id, title }));
+  if (done) showUndoToast(title ? `Group renamed to ${title}.` : 'Group name removed.');
+}
+
 async function keepGroup(group) {
   let { title } = group;
   // Sin nombre, la protección se perdería al reiniciar el navegador
@@ -564,16 +588,13 @@ async function keepGroup(group) {
     title = await askName({ label: 'Name this group to keep it as is', submit: 'Keep group' });
     if (!title) return;
   }
-  const done = await perform(async () => {
-    if (title !== group.title) await send('renameGroup', { groupId: group.id, title });
-    await send('setGroupKept', { groupId: group.id, kept: true });
-  });
-  if (done) showToast(`Organize won’t change ${title}. Only a rule for this group can add tabs to it.`);
+  const done = await perform(() => send('setGroupKept', { groupId: group.id, kept: true, title }));
+  if (done) showUndoToast(`Organize won’t change ${title}. Only a rule for this group can add tabs to it.`);
 }
 
 async function releaseGroup(group) {
   const done = await perform(() => send('setGroupKept', { groupId: group.id, kept: false }));
-  if (done) showToast(`Organize can change ${groupName(group)} again.`);
+  if (done) showUndoToast(`Organize can change ${groupName(group)} again.`);
 }
 
 function openGroupMenu(groupId, x, y) {
@@ -582,13 +603,7 @@ function openGroupMenu(groupId, x, y) {
   const tabIds = allTabs().filter(tab => tab.groupId === groupId).map(tab => tab.id);
   openMenu([
     { label: 'Select all tabs', action: () => setSelected(tabIds, true) },
-    {
-      label: 'Rename group…',
-      action: async () => {
-        const title = await askName({ label: 'Group name', submit: 'Rename', value: group.title || '' });
-        if (title !== null) await perform(() => send('renameGroup', { groupId, title }));
-      }
-    },
+    { label: 'Rename group…', action: () => renameGroup(group) },
     isKept(group)
       ? { label: 'Let Organize change this group', action: () => releaseGroup(group) }
       : { label: 'Keep this group as is', action: () => keepGroup(group) },
@@ -610,6 +625,9 @@ board.addEventListener('click', event => {
     const range = event.shiftKey && from !== -1 ? ids.slice(Math.min(from, to), Math.max(from, to) + 1) : [id];
     lastChecked = id;
     setSelected(range, target.checked);
+  } else if (target.matches('.column-header input')) {
+    const rows = target.closest('.column').querySelectorAll('.tab');
+    setSelected([...rows].map(tabIdOf), target.checked);
   } else if (target.closest('.open')) {
     perform(() => goToTab(tabIdOf(target)));
   } else if (target.closest('.close')) {
@@ -796,5 +814,6 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.keptGroups) scheduleRefresh();
 });
 
+setupCardWidth(board, document.querySelector('#cardWidth input'));
 await refresh().catch(showError);
 await showView().catch(showError);

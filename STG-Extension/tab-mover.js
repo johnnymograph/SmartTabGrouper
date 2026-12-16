@@ -1,5 +1,6 @@
+import { setGroupKept } from './kept-groups.js';
 import { GROUP_COLORS, NO_GROUP } from './settings.js';
-import { saveSnapshot } from './undo.js';
+import { saveProtection, saveSnapshot } from './undo.js';
 
 async function getMovableTabs(tabIds) {
   const tabs = await Promise.all(tabIds.map(id => chrome.tabs.get(id).catch(() => null)));
@@ -64,6 +65,27 @@ export async function moveTabs({ tabIds, windowId, groupId = NO_GROUP, beforeTab
     }
   }
   return { moved: ids.length };
+}
+
+// Deja sueltas las pestañas, cada una al final de su ventana
+export async function ungroupTabs({ tabIds }) {
+  const tabs = (await getMovableTabs(tabIds)).filter(tab => tab.groupId !== NO_GROUP);
+  if (tabs.length === 0) return { ungrouped: 0 };
+  const windowIds = [...new Set(tabs.map(tab => tab.windowId))];
+  await saveSnapshot(windowIds);
+  await chrome.tabs.ungroup(tabs.map(tab => tab.id));
+  for (const windowId of windowIds) {
+    await chrome.tabs.move(tabs.filter(tab => tab.windowId === windowId).map(tab => tab.id), { index: -1 });
+  }
+  return { ungrouped: tabs.length };
+}
+
+// Protege un grupo frente a Organize, o deja de hacerlo. `title` le pone nombre a la vez.
+export async function changeProtection({ groupId, kept, title }) {
+  const group = await chrome.tabGroups.get(groupId);
+  await saveProtection(group, !kept);
+  if (title && title !== group.title) await chrome.tabGroups.update(groupId, { title });
+  await setGroupKept({ groupId, kept });
 }
 
 export async function renameGroup({ groupId, title }) {

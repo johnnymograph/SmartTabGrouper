@@ -112,6 +112,38 @@ test('deshace varios cambios seguidos, incluidos los cierres', async () => {
   assert.equal(await send('canUndo'), false);
 });
 
+test('el checkbox del encabezado marca y desmarca el grupo', async () => {
+  await open('a.test/Uno', 'b.test/Dos', 'c.test/Tres');
+  const groupId = await group('Números', 'Uno', 'Dos');
+  await sleep(500);
+  // Pulsa un checkbox y devuelve cómo queda el encabezado y qué pestañas están marcadas
+  const toggle = selector => board.run(async (id, target) => {
+    const column = () => document.querySelector(`.column[data-group-id="${id}"]`);
+    column().querySelector(target).click();
+    const { checked, indeterminate } = column().querySelector('.column-header input');
+    const titles = [...document.querySelectorAll('.tab.selected .open')].map(node => node.textContent).sort();
+    return { checked, indeterminate, titles };
+  }, groupId, selector);
+  const search = text => board.run(value => {
+    const input = document.getElementById('search');
+    input.value = value;
+    input.dispatchEvent(new Event('input'));
+  }, text);
+  const header = '.column-header input';
+
+  assert.deepEqual(await toggle(header), { checked: true, indeterminate: false, titles: ['Dos', 'Uno'] });
+  assert.deepEqual(await toggle('.tab input'), { checked: false, indeterminate: true, titles: ['Dos'] });
+  assert.deepEqual(await toggle(header), { checked: true, indeterminate: false, titles: ['Dos', 'Uno'] });
+  assert.deepEqual(await toggle(header), { checked: false, indeterminate: false, titles: [] });
+
+  await search('uno');
+  assert.deepEqual(await toggle(header), { checked: true, indeterminate: false, titles: ['Uno'] });
+  await search('');
+  assert.deepEqual(await toggle(header), { checked: true, indeterminate: false, titles: ['Dos', 'Uno'] });
+  await click('clearBtn');
+  assert.deepEqual(browser.errors, []);
+});
+
 test('abre las pestañas copiadas y recrea su grupo', async () => {
   await send('openTabs', {
     sets: [{ group: { title: 'ROMs', color: 'pink' }, tabs: [{ url: 'http://roms.test/Zelda' }] }]
@@ -138,6 +170,128 @@ test('pega reglas en Settings tras confirmarlo', async () => {
   assert.deepEqual((await savedRules()).map(rule => rule.value), ['mio.test', 'chat.test']);
   assert.equal(await board.run(() => document.querySelectorAll('#rulesList .rule').length), 2);
   assert.deepEqual(browser.errors, []);
+});
+
+test('cada acción del menú de un grupo se deshace desde su aviso', async () => {
+  await open('a.test/Uno', 'b.test/Dos', 'c.test/Tres');
+  await group('Números', 'Uno', 'Dos');
+  await sleep(500);
+  const initial = await state();
+  const choose = async (...labels) => {
+    await board.run(() => document.querySelector('.groups .more').click());
+    for (const label of labels) {
+      await board.run(text => [...document.querySelectorAll('#menu button')]
+        .find(button => button.textContent.startsWith(text)).click(), label);
+    }
+    await sleep(600);
+  };
+  const undoFromToast = async () => {
+    assert.equal(await textOf('toastAction'), 'Undo');
+    await click('toastAction');
+    await sleep(600);
+  };
+  const isKept = () => board.run(() => document.querySelector('.groups .kept') !== null);
+
+  await choose('Keep this group');
+  assert.equal(await isKept(), true);
+  await undoFromToast();
+  assert.equal(await isKept(), false);
+
+  await choose('Keep this group');
+  await choose('Let Organize');
+  assert.equal(await isKept(), false);
+  await undoFromToast();
+  assert.equal(await isKept(), true);
+
+  await choose('Ungroup');
+  assert.deepEqual(await state(), { Uno: null, Dos: null, Tres: null });
+  assert.equal(await textOf('toastText'), '2 tabs ungrouped.');
+  await undoFromToast();
+  assert.deepEqual(await state(), initial);
+  assert.equal(await isKept(), true);
+
+  await choose('Close group', 'Yes, close');
+  assert.deepEqual(await state(), { Tres: null });
+  await undoFromToast();
+  await waitForTabs(3);
+  assert.deepEqual(await state(), initial);
+  await sleep(300);
+  assert.equal(await isKept(), true);
+
+  await choose('Rename');
+  await board.run(() => { document.getElementById('nameInput').value = 'Otro'; });
+  await click('nameSubmit');
+  await sleep(600);
+  assert.equal((await state()).Uno, 'Otro');
+  await undoFromToast();
+  assert.deepEqual(await state(), initial);
+
+  // Queda la primera protección, hecha antes de que el grupo cambiara de id
+  await click('undoBtn');
+  await sleep(600);
+  assert.equal(await isKept(), false);
+  assert.equal(await send('canUndo'), false);
+
+  // Un grupo sin nombre lo recibe al protegerlo, y deshacer quita las dos cosas
+  await board.run(async () => {
+    const [{ id }] = await chrome.tabGroups.query({});
+    await chrome.tabGroups.update(id, { title: '' });
+  });
+  await sleep(500);
+  await choose('Keep this group');
+  await board.run(() => { document.getElementById('nameInput').value = 'Mío'; });
+  await click('nameSubmit');
+  await sleep(600);
+  assert.equal((await state()).Uno, 'Mío');
+  await undoFromToast();
+  assert.equal((await state()).Uno, '');
+  assert.equal(await isKept(), false);
+  assert.deepEqual(browser.errors, []);
+});
+
+test('deja sueltas pestañas de varias ventanas y lo deshace de una vez', async () => {
+  await open('a.test/Uno', 'b.test/Dos');
+  await group('A', 'Uno');
+  await board.run(async tabId => { await chrome.windows.create({ tabId }); }, (await idsOf('Dos'))[0]);
+  await board.run(async tabId => {
+    const { windowId } = await chrome.tabs.get(tabId);
+    const groupId = await chrome.tabs.group({ tabIds: [tabId], createProperties: { windowId } });
+    await chrome.tabGroups.update(groupId, { title: 'B' });
+  }, (await idsOf('Dos'))[0]);
+  const { ungrouped } = await send('ungroupTabs', { tabIds: await idsOf('Uno', 'Dos') });
+  assert.equal(ungrouped, 2);
+  assert.deepEqual(await state(), { Uno: null, Dos: null });
+  await send('undo');
+  assert.deepEqual(await state(), { Uno: 'A', Dos: 'B' });
+});
+
+test('el ancho de las tarjetas cambia de columna en columna y se recuerda', async () => {
+  await open('a.test/Uno');
+  await group('A', 'Uno');
+  await sleep(500);
+  const read = () => board.run(() => {
+    const slider = document.querySelector('#cardWidth input');
+    const columns = getComputedStyle(document.querySelector('.groups')).gridTemplateColumns.split(' ').length;
+    return { columns, value: Number(slider.value), max: Number(slider.max), saved: Number(localStorage.getItem('cardWidth')) };
+  });
+  const { max } = await read();
+  assert.ok(max > 1);
+  for (let value = 1; value <= max; value++) {
+    await board.run(position => {
+      const slider = document.querySelector('#cardWidth input');
+      slider.value = position;
+      slider.dispatchEvent(new Event('input'));
+    }, value);
+    const now = await read();
+    assert.deepEqual([now.columns, now.value], [max + 1 - value, value]);
+  }
+  const { saved } = await read();
+  const other = await browser.openPage('board.html');
+  const restored = await other.run(() => parseInt(document.getElementById('board').style.getPropertyValue('--card-width')));
+  const otherId = await other.run(async () => (await chrome.tabs.getCurrent()).id);
+  await board.run(id => chrome.tabs.remove(id), otherId);
+  assert.equal(restored, saved);
+  await board.run(() => localStorage.removeItem('cardWidth'));
 });
 
 test('el navegador acepta el atajo propuesto', async () => {
