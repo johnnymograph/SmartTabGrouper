@@ -2,7 +2,21 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { compileRules, convertLegacyLists, normalizeSite } from '../STG-Extension/rules.js';
 import { compareRules, mergeRules, parseRules, serializeRules } from '../STG-Extension/rules-file.js';
+import { describeUse, isSleeping, shortAge } from '../STG-Extension/tab-use.js';
 import { parseTabs, serializeTabs } from '../STG-Extension/transfer.js';
+
+test('muestra la antigüedad solo en las pestañas sin usar hace una semana', () => {
+  const now = Date.now();
+  const used = (days, data) => ({ active: false, status: 'complete', lastAccessed: now - days * 86400000 - 1000, ...data });
+  const ages = [0, 6, 7, 13, 14, 59, 60, 364, 400].map(days => shortAge(used(days), now));
+  assert.deepEqual(ages, ['', '', '7d', '13d', '2w', '8w', '2mo', '12mo', '1y']);
+  assert.equal(shortAge(used(30, { active: true }), now), '');
+  assert.equal(shortAge({ active: false }, now), '');
+  assert.equal(describeUse(used(0), now), 'Last used today');
+  assert.equal(describeUse(used(12, { discarded: true }), now), 'Last used 12 days ago · Sleeping');
+  assert.equal(describeUse(used(0, { active: true }), now), '');
+  assert.equal(isSleeping(used(1, { status: 'unloaded', discarded: false })), true);
+});
 
 const site = (value, action, group = '') => ({ type: 'site', value, action, group });
 const word = (value, action, group = '') => ({ type: 'word', value, action, group });

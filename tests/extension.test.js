@@ -294,6 +294,68 @@ test('el ancho de las tarjetas cambia de columna en columna y se recuerda', asyn
   await board.run(() => localStorage.removeItem('cardWidth'));
 });
 
+test('los menús solo ofrecen lo que no se hace con un clic', async () => {
+  await open('a.test/Uno', 'b.test/Dos', 'c.test/Fijada');
+  await group('Números', 'Uno', 'Dos');
+  await board.run(async tabId => {
+    await chrome.tabs.update(tabId, { pinned: true });
+    // Una página fijada que no admite reglas
+    await chrome.tabs.create({ url: 'chrome://version', pinned: true, active: false });
+  }, (await idsOf('Fijada'))[0]);
+  await sleep(700);
+  // Clic derecho; devuelve las opciones, o null si no se abre ningún menú
+  const menuOf = (selector, text) => board.run((query, content) => {
+    const menu = document.getElementById('menu');
+    menu.hidePopover();
+    [...document.querySelectorAll(query)].find(node => node.textContent.includes(content))
+      .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 50, clientY: 50 }));
+    return menu.matches(':popover-open') ? [...menu.querySelectorAll('button')].map(node => node.textContent) : null;
+  }, selector, text);
+
+  assert.deepEqual(await menuOf('.tab', 'Uno'), ['Move tab to group…', 'Copy tab to another profile…', 'Rule for a.test…']);
+  assert.deepEqual(await menuOf('.tab', 'Fijada'), ['Rule for c.test…']);
+  assert.equal(await menuOf('.tab[title*="chrome://version"]', ''), null);
+  assert.deepEqual(await menuOf('.column-header', 'Números'), [
+    'Rename group…', 'Keep this group as is', 'Copy group to another profile…', 'Ungroup tabs', 'Close group (2 tabs)…'
+  ]);
+  await board.run(() => document.querySelector('.groups .column-header input').click());
+  assert.deepEqual(await menuOf('.tab', 'Uno'), ['Move 2 tabs to group…', 'Copy 2 tabs to another profile…']);
+  await board.run(async () => {
+    document.getElementById('menu').hidePopover();
+    document.getElementById('clearBtn').click();
+    const [tab] = (await chrome.tabs.query({})).filter(item => item.url.startsWith('chrome://version'));
+    await chrome.tabs.remove(tab.id);
+  });
+  assert.deepEqual(browser.errors, []);
+});
+
+test('el tablero distingue las pestañas dormidas y las que no se usan', async () => {
+  await open('a.test/Vieja', 'b.test/Reciente');
+  const [oldId, recentId] = await idsOf('Vieja', 'Reciente');
+  const read = () => board.run(() => Object.fromEntries([...document.querySelectorAll('.tab')].map(row => [
+    row.querySelector('.open').textContent,
+    { sleeping: row.classList.contains('sleeping'), age: row.querySelector('.age')?.textContent ?? '', use: row.title.split('\n').at(-1) }
+  ])));
+  await board.run(id => {
+    // El navegador no deja cambiar la fecha de uso: se simula al leer las ventanas
+    const { getAll } = chrome.windows;
+    window.restoreGetAll = () => { chrome.windows.getAll = getAll; };
+    chrome.windows.getAll = async options => {
+      const windows = await getAll.call(chrome.windows, options);
+      for (const tab of windows.flatMap(item => item.tabs)) if (tab.id === id) tab.lastAccessed -= 12 * 86400000;
+      return windows;
+    };
+  }, oldId);
+  // Dormirla debe bastar para que el tablero se actualice
+  await board.run(id => chrome.tabs.discard(id), recentId);
+  await sleep(600);
+  const shown = await read();
+  await board.run(() => window.restoreGetAll());
+  assert.deepEqual(shown.Vieja, { sleeping: false, age: '12d', use: 'Last used 12 days ago' });
+  assert.deepEqual(shown.Reciente, { sleeping: true, age: '', use: 'Last used today · Sleeping' });
+  assert.deepEqual(browser.errors, []);
+});
+
 test('el navegador acepta el atajo propuesto', async () => {
   const shortcut = await board.run(async () =>
     (await chrome.commands.getAll()).find(command => command.name === 'organize-tabs-shortcut').shortcut);

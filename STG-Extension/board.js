@@ -4,6 +4,7 @@ import { describeClose, describeOrganize, describeUndo, send } from './messages.
 import { compileRules, loadRules, upsertRule } from './rules.js';
 import { NO_GROUP } from './settings.js';
 import { flushRules, showSettings, startRule } from './settings-view.js';
+import { describeUse, isSleeping, shortAge } from './tab-use.js';
 import { compareGroups, groupName, normalizeText, parseSite } from './text-utils.js';
 import { setupTransfer } from './transfer-view.js';
 
@@ -135,7 +136,8 @@ function getFilter() {
 function createTab(tab) {
   const row = element('li', 'tab');
   row.dataset.tabId = tab.id;
-  row.title = [tab.title, tab.url].filter(Boolean).join('\n');
+  row.title = [tab.title, tab.url, describeUse(tab)].filter(Boolean).join('\n');
+  row.classList.toggle('sleeping', isSleeping(tab));
 
   if (!tab.pinned) {
     row.draggable = true;
@@ -165,6 +167,9 @@ function createTab(tab) {
     sound.setAttribute('aria-label', sound.title);
     row.append(sound);
   }
+
+  const age = shortAge(tab);
+  if (age) row.append(element('span', 'age', age));
 
   const close = element('button', 'close', '✕');
   close.title = 'Close tab';
@@ -489,27 +494,21 @@ async function removeFromGroup(tabIds) {
   if (done && result.ungrouped > 0) showUndoToast(`${plural(result.ungrouped, 'tab')} ungrouped.`);
 }
 
+// Solo lo que no se hace ya con un clic o arrastrando
 function openTabMenu(tabId, x, y) {
   const tabIds = selected.has(tabId) ? inBoardOrder(selected) : [tabId];
-  const items = [{ label: 'Go to tab', action: () => perform(() => goToTab(tabId)) }];
-  if (allTabs().some(tab => tab.id === tabId && !tab.pinned)) {
-    const what = tabIds.length > 1 ? `${tabIds.length} tabs` : 'tab';
-    items.push({ label: `Move ${what} to group…`, action: () => openMoveMenu(tabIds, x, y) });
-    if (allTabs().some(tab => tabIds.includes(tab.id) && tab.groupId !== NO_GROUP)) {
-      items.push({ label: `Remove ${what} from group`, action: () => removeFromGroup(tabIds) });
-    }
-  }
   const tabs = allTabs().filter(tab => tabIds.includes(tab.id));
+  const what = tabIds.length > 1 ? `${tabIds.length} tabs` : 'tab';
+  const items = [];
   if (tabs.every(tab => !tab.pinned)) {
-    items.push({ label: `Copy ${tabIds.length > 1 ? `${tabIds.length} tabs` : 'tab'} to another profile…`, action: () => copyTabs(tabIds) });
+    items.push(
+      { label: `Move ${what} to group…`, action: () => openMoveMenu(tabIds, x, y) },
+      { label: `Copy ${what} to another profile…`, action: () => copyTabs(tabIds) }
+    );
   }
   const site = sharedSite(tabs);
   if (site) items.push({ label: `Rule for ${site}…`, action: () => openRuleMenu(site, tabs, x, y) });
-  items.push({
-    label: tabIds.length > 1 ? `Close ${tabIds.length} tabs…` : 'Close tab',
-    action: () => closeTabs(tabIds, x, y)
-  });
-  openMenu(items, x, y);
+  if (items.length > 0) openMenu(items, x, y);
 }
 
 function openRuleMenu(site, tabs, x, y) {
@@ -602,7 +601,6 @@ function openGroupMenu(groupId, x, y) {
   if (!group) return;
   const tabIds = allTabs().filter(tab => tab.groupId === groupId).map(tab => tab.id);
   openMenu([
-    { label: 'Select all tabs', action: () => setSelected(tabIds, true) },
     { label: 'Rename group…', action: () => renameGroup(group) },
     isKept(group)
       ? { label: 'Let Organize change this group', action: () => releaseGroup(group) }
@@ -802,11 +800,12 @@ document.addEventListener('keydown', event => {
 
 // ---------- Cambios en el navegador ----------
 
-for (const name of ['onCreated', 'onRemoved', 'onMoved', 'onAttached', 'onDetached', 'onReplaced']) {
+// onActivated: al volver de una pestaña, su antigüedad ya no es la misma
+for (const name of ['onCreated', 'onRemoved', 'onMoved', 'onAttached', 'onDetached', 'onReplaced', 'onActivated']) {
   chrome.tabs[name].addListener(scheduleRefresh);
 }
 chrome.tabs.onUpdated.addListener((tabId, change) => {
-  const shown = ['title', 'url', 'favIconUrl', 'audible', 'mutedInfo', 'pinned', 'groupId'];
+  const shown = ['title', 'url', 'favIconUrl', 'audible', 'mutedInfo', 'pinned', 'groupId', 'discarded'];
   if (tabId !== ownTab.id && shown.some(key => key in change)) scheduleRefresh();
 });
 for (const name of ['onCreated', 'onRemoved', 'onMoved', 'onUpdated']) chrome.tabGroups[name].addListener(scheduleRefresh);

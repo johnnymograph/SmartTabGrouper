@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Smart Tab Grouper",
-  "version": "2.11.0",
+  "version": "2.12.0",
   "description": "Groups your tabs by site and topic, with your own rules, a tab finder and a drag-and-drop board.",
   "icons": {
     "16": "icons/icon-16.png",
